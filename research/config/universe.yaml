@@ -1,0 +1,7 @@
+# 股票池过滤 — 映射 quant.data.universe.build_universe
+
+min_amount: 1000000
+min_amount_window: 20
+exclude_st: true
+exclude_suspended: true
+min_history_days: 60

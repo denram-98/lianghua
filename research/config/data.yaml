@@ -1,0 +1,49 @@
+# BaoStock 5 分钟历史（回测子项目专用）
+# 用法: python research/scripts/fetch_historical.py
+#       python research/scripts/fetch_historical.py --force   # 全量重拉
+# 默认：对比 csi500 股票池，仅补拉缓存中缺失的标的
+
+network:
+  bypass_proxy_for_domestic: true
+
+universe: csi500
+codes: []
+max_stocks: null
+
+start: "2020-01-01"
+end: null
+
+tushare_token: null
+
+sources: [baostock]
+ensure_akshare_backup: false
+
+sleep_range: [0.3, 0.8]
+
+enrich_industry: false
+
+metadata:
+  provider: legacy
+  use_st_periods: false
+  use_suspend: false
+  use_adj_factor: false
+  akshare_fallback: false
+
+financial:
+  enabled: false
+
+fetcher:
+  bar_frequency: "5"
+  incremental_update: true
+  checkpoint_per_symbol: true       # 每拉完一只即写盘，中断可续拉
+  incremental_through_signal_day: false
+  enable_circuit_breaker: true
+  circuit_fail_threshold: 5
+  circuit_cooldown_seconds: 60
+  supplement_missing_fields: false
+  supplement_max_sources: 0
+  in_memory_cache_ttl_seconds: 300
+
+output:
+  dir: data/prices_baostock
+  filename: prices.parquet

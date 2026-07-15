@@ -1,0 +1,62 @@
+# 日常运维实验配置（盘前决策 / 仿真成交）
+# 回测研究请使用 research/config/experiment.yaml
+
+data:
+  loader: csv
+  csv_dir: data/prices              # 日常增量日线（scripts/fetch_market_data.py）
+  universe: csi500
+  codes: []
+  sources: [tushare, akshare, efinance]
+  ensure_akshare_backup: true
+  tushare_token: null
+  max_stocks: 100
+  cache_dir: data/prices
+  cache_file: prices.parquet
+  start: "2022-01-01"
+  end: null
+  aggregate_intraday_to_daily: false
+  metadata:
+    provider: tushare
+    use_st_periods: true
+    use_suspend: true
+    use_adj_factor: true
+    akshare_fallback: true
+
+  fetcher:
+    incremental_through_signal_day: true
+    enable_circuit_breaker: true
+    circuit_fail_threshold: 3
+    circuit_cooldown_seconds: 120
+    supplement_missing_fields: true
+    supplement_max_sources: 1
+    in_memory_cache_ttl_seconds: 300
+
+strategy:
+  name: multi_factor
+  n_holdings: 40
+  factor_weights:
+    mom: 0.4
+    low_vol: 0.4
+    value: 0.2
+  value_financial_weights:
+    roe: 0.30
+    net_margin: 0.25
+    roa: 0.15
+    profit_yoy: 0.15
+    revenue_yoy: 0.15
+  rebalance_mode: hold_review     # 日常：持有审查，仅卖掉队
+  rebalance_freq: monthly
+  hold_buffer: 10
+
+backtest:
+  initial_cash: 1.0
+
+research:
+  n_quantiles: 5
+  forward_days: 5
+
+paper:
+  min_weeks: 8
+
+daily:
+  skip_staleness_check: false

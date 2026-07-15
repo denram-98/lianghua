@@ -1,0 +1,7 @@
+# 股票池（universe）过滤参数 — 映射 quant.data.universe.build_universe
+
+min_amount: 1000000          # 日均成交额下限（元）
+min_amount_window: 20        # 成交额均线窗口（交易日）
+exclude_st: true
+exclude_suspended: true
+min_history_days: 60         # 上市满 N 个交易日才可交易

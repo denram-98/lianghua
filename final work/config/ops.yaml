@@ -1,0 +1,47 @@
+# 日常运营配置（调度、监控、告警、路径）
+
+schedule:
+  skip_non_trading_days: true
+
+monitor:
+  interval_sec: 60
+  max_intraday_drawdown: 0  # 0 = 相对开盘一旦亏损即告警
+  quote_stale_seconds: 120
+  session_end: "15:05"
+  weight_drift_threshold: 0.02
+  stop_file: final work/reports/monitor/STOP
+  # 盘中只需现价；优先轻量源，不补字段，减少东方财富全市场请求
+  realtime_source_priority: "tencent,akshare_sina"
+  realtime_supplement_fields: false
+
+# 日常盘中分钟级调整（ops 专用；research 日内回测不读取这里）
+intraday_adjust:
+  enabled: true
+  include_current_holdings: true
+  signal:
+    # 优先用 price/open_price - 1；缺今开时使用实时涨跌幅
+    boost_above: 0.01       # 相对今开涨超 1%：轻微加权
+    reduce_below: -0.01     # 相对今开跌超 1%：减半
+    exit_below: -0.03       # 相对今开跌超 3%：退出
+    boost_scale: 0.20
+    reduce_scale: 0.50
+    target_gross: 1.0
+  execution:
+    apply_to_paper: false   # 默认只生成建议；命令加 --apply 才改仿真持仓
+    min_turnover: 0.02
+    cooldown_minutes: 5
+
+alerts:
+  webhook_url_env: ALERT_WEBHOOK_URL
+  webhook_format: dingtalk  # generic | wecom | dingtalk
+
+paths:
+  paper_state: final work/reports/paper/portfolio_state.json
+  nav_history: final work/reports/paper/nav_history.csv
+  last_run: final work/reports/ops/last_run.json
+  daily_reports: final work/reports/daily
+  monitor_reports: final work/reports/monitor
+  trading_logs: logs/trading
+
+paper:
+  initial_nav: 1.0

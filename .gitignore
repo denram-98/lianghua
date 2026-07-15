@@ -1,0 +1,16 @@
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+.env
+.ipynb_checkpoints/
+reports/
+data/raw/
+data/processed/
+data/prices/
+data/prices_baostock/
+research/reports/
+*.log
+.pytest_cache/
+.DS_Store

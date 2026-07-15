@@ -1,0 +1,58 @@
+# 真实行情拉取配置（scripts/fetch_market_data.py）
+
+network:
+  bypass_proxy_for_domestic: true  # 拉国内行情时临时不走 HTTP_PROXY/系统代理
+
+universe: csi500          # csi300 | csi500 | custom
+codes: []                 # universe=custom 时填写，如 ["600519", "000001"]
+max_stocks: null            # 限制拉取数量（调试时可设小一些）
+
+start: "2022-01-01"
+end: null                 # null = 今天
+
+# Tushare Token：留空则读环境变量 TUSHARE_TOKEN（推荐，避免写入仓库）
+tushare_token: null
+
+sources:
+  - tushare    # 主源（需 Token）
+  - baostock   # 免费历史日线（回测推荐，见 config/data.baostock.yaml）
+  - akshare    # 备用：行情失败或字段缺失时降级
+  - efinance   # 最后兜底
+ensure_akshare_backup: true
+
+sleep_range: [0.4, 1.2]
+enrich_industry: true
+metadata:
+  provider: tushare
+  use_st_periods: true
+  use_suspend: true
+  use_adj_factor: true
+  akshare_fallback: true     # 元数据：Tushare 缺口由 AkShare 补
+financial:
+  enabled: true              # 拉取 fina_indicator 并写入 prices.parquet（需 Tushare 约 2000 积分）
+  announcement_lag_days: 1   # 公告日后 N 个交易日才可用于信号（防未来函数）
+
+fetcher:
+  incremental_update: true   # 有缓存时自动补最新交易日 K 线（morning/fetch 默认开启）
+  incremental_through_signal_day: true  # 盘前只补上一已收盘交易日（如 6/10 早上补 6/9）
+  incremental_through_signal_day: true   # 盘前只补上一已收盘交易日（如 6/10 早上补 6/9）
+  enable_circuit_breaker: true
+  circuit_fail_threshold: 3
+  circuit_cooldown_seconds: 120
+  supplement_missing_fields: true
+  supplement_max_sources: 1
+  in_memory_cache_ttl_seconds: 300
+
+realtime:
+  source_priority: "tushare,tencent,akshare_sina,akshare_em,efinance"
+  enable_circuit_breaker: true
+  circuit_fail_threshold: 3
+  circuit_cooldown_seconds: 120
+  supplement_missing_fields: true
+  supplement_max_sources: 1
+  quote_cache_ttl_seconds: 30
+  source_cache_ttl_seconds: 600
+
+output:
+  dir: data/prices
+  filename: prices.parquet

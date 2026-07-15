@@ -1,0 +1,49 @@
+# 已迁移至 research/config/data.yaml
+# 请使用: python research/scripts/fetch_historical.py
+#
+# 以下为兼容保留（内容与 research/config/data.yaml 相同）
+
+network:
+  bypass_proxy_for_domestic: true
+
+universe: csi500
+codes: []
+max_stocks: null
+
+start: "2020-01-01"
+end: null
+
+tushare_token: null
+
+sources: [baostock]
+ensure_akshare_backup: false
+
+sleep_range: [0.3, 0.8]
+
+enrich_industry: false
+
+metadata:
+  provider: legacy
+  use_st_periods: false
+  use_suspend: false
+  use_adj_factor: false
+  akshare_fallback: false
+
+financial:
+  enabled: false
+
+fetcher:
+  bar_frequency: "5"
+  incremental_update: true
+  checkpoint_per_symbol: true
+  incremental_through_signal_day: false
+  enable_circuit_breaker: true
+  circuit_fail_threshold: 5
+  circuit_cooldown_seconds: 60
+  supplement_missing_fields: false
+  supplement_max_sources: 0
+  in_memory_cache_ttl_seconds: 300
+
+output:
+  dir: data/prices_baostock
+  filename: prices.parquet

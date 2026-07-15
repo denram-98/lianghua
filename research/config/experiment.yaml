@@ -1,0 +1,61 @@
+# 回测研究子项目 — 实验主配置
+# 与日常运维（final work/config/experiment.yaml）分离
+
+data:
+  loader: csv
+  csv_dir: data/prices_baostock    # BaoStock 5 分钟缓存（读入时聚合为日线）
+  universe: csi500
+  codes: []
+  sources: [baostock]
+  ensure_akshare_backup: false
+  tushare_token: null
+  max_stocks: null
+  cache_dir: data/prices_baostock
+  cache_file: prices.parquet
+  start: "2020-01-01"
+  end: null
+  aggregate_intraday_to_daily: false
+  metadata:
+    provider: legacy
+    use_st_periods: false
+    use_suspend: false
+    use_adj_factor: false
+    akshare_fallback: false
+
+  fetcher:
+    bar_frequency: "5"
+    incremental_update: false
+    incremental_through_signal_day: false
+    enable_circuit_breaker: true
+    circuit_fail_threshold: 5
+    circuit_cooldown_seconds: 60
+    supplement_missing_fields: false
+    supplement_max_sources: 0
+    in_memory_cache_ttl_seconds: 300
+
+strategy:
+  name: multi_factor
+  n_holdings: 40
+  factor_weights:
+    mom: 0.5
+    low_vol: 0.5
+    value: 0.0
+  value_financial_weights:
+    roe: 0.30
+    net_margin: 0.25
+    roa: 0.15
+    profit_yoy: 0.15
+    revenue_yoy: 0.15
+  rebalance_mode: full          # 回测用全量/月频调仓
+  rebalance_freq: monthly
+  hold_buffer: 10
+
+backtest:
+  initial_cash: 1.0
+
+research:
+  n_quantiles: 5
+  forward_days: 5
+
+paper:
+  min_weeks: 8

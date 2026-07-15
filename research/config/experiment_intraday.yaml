@@ -1,0 +1,34 @@
+# 日内策略实验配置（5 分钟 bar，不聚合日线）
+# 仅 research 使用；日常运维仍读 final work/config/experiment.yaml
+
+data:
+  loader: csv
+  csv_dir: data/prices_baostock
+  universe: csi500
+  codes: []
+  start: "2020-01-01"
+  end: null
+  aggregate_intraday_to_daily: false
+  max_stocks: null
+
+strategy:
+  name: intraday_momentum
+  n_holdings: 20
+  lookback_bars: 12        # 12×5min ≈ 1 小时动量
+  rebalance_bars: 12       # 每 1 小时调仓
+  min_session_bars: 13
+  flat_at_close: true
+
+intraday:
+  flat_at_close: true
+  execute_on: next_open
+
+backtest:
+  initial_cash: 1.0
+
+universe:
+  min_amount: 1000000
+  min_amount_window: 20
+  exclude_st: true
+  exclude_suspended: true
+  min_history_days: 20       # 按交易日计（由日线流动性映射）

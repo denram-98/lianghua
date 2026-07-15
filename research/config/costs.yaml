@@ -1,0 +1,6 @@
+# 交易成本 — 映射 quant.backtest.CostModel
+
+commission: 0.00025
+stamp_tax: 0.001
+slippage_bps: 10.0
+stress_multiplier: 2.0

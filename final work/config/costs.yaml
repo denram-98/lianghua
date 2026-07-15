@@ -1,0 +1,8 @@
+# 交易成本 — 映射 quant.backtest.CostModel
+
+commission: 0.00025          # 双边佣金（万分之 2.5）
+stamp_tax: 0.001             # 印花税（卖出单边，千分之一）
+slippage_bps: 10.0           # 滑点（bps，按成交价）
+
+# 稳健性压测：checklist 会将上述费率乘以 stress_multiplier
+stress_multiplier: 2.0
