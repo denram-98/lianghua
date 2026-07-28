@@ -1,18 +1,18 @@
-"""量化系统统一启动器 — 在一个程序里运行 README 中的全部入口脚本。
+"""量化系统统一启动器 — 研究、回测与日常仿真运维入口。
 
 用法:
     python start.py              # 交互菜单
     python start.py --list       # 列出所有入口
-    python start.py --run 6      # 按编号运行（见 --list）
+    python start.py --run KEY    # 按 key 运行（推荐，编号可能随菜单更新）
     python start.py --run morning
-    python start.py --pipeline   # 按推荐顺序：拉数→研究→回测→质检→仿真
+    python start.py --pipeline   # 研究流水线：BaoStock 历史→研究→回测→仿真审计
 """
 from __future__ import annotations
 
 import argparse
 import subprocess
 import sys
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
@@ -30,6 +30,7 @@ class Entry:
     extra_args: tuple[str, ...] = ()
     hint: str = ""
     deprecated: bool = False
+    replacement: str = ""
     shell: bool = False  # True = PowerShell 脚本
 
 
@@ -65,17 +66,27 @@ ENTRIES: tuple[Entry, ...] = (
         SCRIPTS / "enrich_financials.py",
         hint="fina_indicator → roe/净利率等写入 parquet",
     ),
-    Entry("paper_full", "仿真审计 (周频)", RESEARCH_PIPELINE / "run_paper.py"),
+    Entry("paper_full", "全历史仿真审计 (建议周频)", RESEARCH_PIPELINE / "run_paper.py"),
     # --- 日常运维 ---
-    Entry("morning", "盘前决策 (推荐)", SCRIPTS / "run_morning.py", hint="拉数+目标权重（08:30）"),
+    Entry(
+        "morning",
+        "盘前决策 (推荐)",
+        SCRIPTS / "run_morning.py",
+        hint="08:30：拉数+目标权重；不执行仿真成交",
+    ),
     Entry(
         "open_execute",
         "开盘调仓 (仿真)",
         SCRIPTS / "run_open_execute.py",
-        hint="当日开盘价成交（09:31 任务）",
+        hint="09:31：校验当日目标权重并按开盘行情更新仿真账户",
     ),
-    Entry("daily", "仅盘前目标权重", FW_PIPELINE / "run_daily.py"),
-    Entry("paper_daily", "仅仿真日更", SCRIPTS / "paper_apply_daily.py"),
+    Entry("daily", "仅生成盘前目标权重", FW_PIPELINE / "run_daily.py", hint="不拉数、不成交"),
+    Entry(
+        "paper_daily",
+        "仿真日更底层入口",
+        SCRIPTS / "paper_apply_daily.py",
+        hint="通常由 open_execute 调用；手工运行前须确认日期和目标权重",
+    ),
     Entry(
         "intraday_adjust",
         "盘中分钟级调整建议",
@@ -109,6 +120,7 @@ ENTRIES: tuple[Entry, ...] = (
         "win_tasks",
         "注册 Windows 任务计划",
         SCRIPTS / "ops" / "register_windows_tasks.ps1",
+        hint="创建 Fetch/Morning/Monitor/OpenExecute/Eod 五个工作日任务",
         shell=True,
     ),
     Entry(
@@ -116,18 +128,46 @@ ENTRIES: tuple[Entry, ...] = (
         "盘前 (旧 daily_prep，已弃用)",
         SCRIPTS / "daily_prep.py",
         deprecated=True,
+        replacement="morning（生产）或 daily（单步）",
     ),
     Entry(
         "checklist",
         "质量与成本压测 (旧)",
         FW_PIPELINE / "checklist.py",
         deprecated=True,
-        hint="回测成本压测；日常数据质检请用 check_health",
+        replacement="check_health（日常数据）或 research/backtest（研究验证）",
+        hint="保留旧成本压测兼容入口",
     ),
 )
 
 KEY_TO_ENTRY = {e.key: e for e in ENTRIES}
-MENU_ORDER = [e.key for e in ENTRIES]
+MENU_SECTIONS: tuple[tuple[str, tuple[str, ...]], ...] = (
+    (
+        "日常运维（按交易日流程）",
+        (
+            "fetch",
+            "morning",
+            "open_execute",
+            "monitor",
+            "monitor_loop",
+            "monitor_stop",
+            "intraday_adjust",
+            "eod",
+            "daily",
+            "paper_daily",
+        ),
+    ),
+    (
+        "研究与回测",
+        ("fetch_research", "research", "backtest", "intraday", "paper_full"),
+    ),
+    (
+        "数据检查与运维工具",
+        ("realtime", "token", "check_health", "enrich_financials", "win_tasks", "emergency"),
+    ),
+    ("兼容入口（不建议新流程使用）", ("daily_prep", "checklist")),
+)
+MENU_ORDER = [key for _, keys in MENU_SECTIONS for key in keys]
 
 # 回测研究一条龙（research 子项目）
 PIPELINE_KEYS = ("fetch_research", "research", "backtest", "paper_full")
@@ -142,7 +182,8 @@ def _run_entry(entry: Entry, *, extra: list[str] | None = None) -> int:
         print(f"!! 找不到脚本: {entry.script}")
         return 1
     if entry.deprecated:
-        print("!! 注意: 该入口已弃用，请优先使用 run_morning / run_daily")
+        replacement = f"，请改用 {entry.replacement}" if entry.replacement else ""
+        print(f"!! 注意: 该入口已弃用{replacement}")
 
     args: list[str] = []
     if entry.shell:
@@ -169,16 +210,19 @@ def _print_menu() -> None:
     print("\n" + "=" * 60)
     print("  A股量化实战系统 — 统一启动器 (start.py)")
     print("=" * 60)
-    for i, key in enumerate(MENU_ORDER, start=1):
-        e = KEY_TO_ENTRY[key]
-        tag = " [弃用]" if e.deprecated else ""
-        print(f"  {i:2d}. [{e.key}]{tag} {e.title}")
-        if e.hint:
-            print(f"      {e.hint}")
+    number_by_key = {key: i for i, key in enumerate(MENU_ORDER, start=1)}
+    for section, keys in MENU_SECTIONS:
+        print(f"\n  {section}")
+        for key in keys:
+            e = KEY_TO_ENTRY[key]
+            tag = " [弃用]" if e.deprecated else ""
+            print(f"  {number_by_key[key]:2d}. [{e.key}]{tag} {e.title}")
+            if e.hint:
+                print(f"      {e.hint}")
     print("-" * 60)
-    print("  p. 回测流水线: 拉历史 → 研究 → 回测 → 仿真审计")
+    print("  p. 研究流水线: BaoStock 历史 → 因子研究 → 日线回测 → 仿真审计")
     print("  r. 实时行情 (输入股票代码，回车跳过=走配置股票池)")
-    print("  q. 退出")
+    print("  q. 退出（也可直接输入 key，例如 morning / open_execute）")
     print("=" * 60)
 
 
@@ -203,7 +247,7 @@ def _resolve_choice(raw: str) -> Entry | str | None:
 
 
 def _run_pipeline() -> int:
-    print("\n=== 推荐流水线（逐步执行，任一步失败则停止）===\n")
+    print("\n=== 研究流水线（逐步执行，任一步失败则停止）===\n")
     rc = 0
     for key in PIPELINE_KEYS:
         entry = KEY_TO_ENTRY[key]
@@ -212,8 +256,9 @@ def _run_pipeline() -> int:
         if rc != 0:
             print(f"!! 步骤 [{key}] 失败 (exit={rc})，流水线中止")
             return rc
-    print("\n=== 流水线完成 ===")
-    print("下一步可运行: python start.py --run morning")
+    print("\n=== 研究流水线完成 ===")
+    print("研究产出位于 research/reports/。进入日常仿真前请先检查研究、回测和审计结果。")
+    print("日常顺序: morning（08:30）→ open_execute（09:31）→ monitor/eod")
     return 0
 
 
@@ -253,18 +298,27 @@ def interactive_loop() -> int:
 
 
 def _list_entries() -> None:
-    for i, key in enumerate(MENU_ORDER, start=1):
-        e = KEY_TO_ENTRY[key]
-        dep = " [deprecated]" if e.deprecated else ""
-        print(f"{i:2d}  {e.key:14s}{dep}  {e.title}")
-        print(f"    {e.script.relative_to(ROOT)}")
+    number_by_key = {key: i for i, key in enumerate(MENU_ORDER, start=1)}
+    for section, keys in MENU_SECTIONS:
+        print(f"\n[{section}]")
+        for key in keys:
+            e = KEY_TO_ENTRY[key]
+            dep = " [deprecated]" if e.deprecated else ""
+            print(f"{number_by_key[key]:2d}  {e.key:16s}{dep}  {e.title}")
+            print(f"    {e.script.relative_to(ROOT)}")
+            if e.hint:
+                print(f"    {e.hint}")
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         description="量化系统统一启动器",
         formatter_class=argparse.RawDescriptionHelpFormatter,
-        epilog="示例: python start.py --run morning   python start.py --run 6",
+        epilog=(
+            "示例: python start.py --run morning\n"
+            "      python start.py --run open_execute\n"
+            "      python start.py --pipeline"
+        ),
     )
     parser.add_argument("--list", action="store_true", help="列出所有入口及编号")
     parser.add_argument(

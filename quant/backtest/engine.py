@@ -76,13 +76,6 @@ class BacktestEngine:
             .astype(bool)
         )
 
-        # 涨跌停近似：用日内振幅判断（保守做法：当日 high == close 且 close/前收 ≈ +10% 视为涨停封板）
-        ret_mat = close_mat.pct_change()
-        limit_up = (ret_mat >= 0.099) & (close_mat == close_mat.where(close_mat.eq(close_mat.cummax(axis=0))).fillna(close_mat))
-        # 简化处理：直接用涨跌幅阈值
-        is_limit_up = ret_mat >= 0.099
-        is_limit_down = ret_mat <= -0.099
-
         # 把 target_weights 转 wide
         tw_long = target_weights.copy()
         tw_long["date"] = pd.to_datetime(tw_long["date"])
@@ -98,60 +91,74 @@ class BacktestEngine:
         cost_series = pd.Series(0.0, index=dates, dtype=float)
         trade_records: list[dict] = []
 
-        prev_w = pd.Series(0.0, index=codes)
+        prev_close_w = pd.Series(0.0, index=codes)
         last_nav = self.initial_cash
 
         for i, dt in enumerate(dates):
-            # 日内权重漂移（按昨日 close → 今日 close）
+            current_w = prev_close_w.copy()
+
+            # 旧持仓先承担昨日收盘到今日开盘的隔夜收益。
             if i > 0:
-                r = close_mat.iloc[i] / close_mat.iloc[i - 1] - 1.0
-                r = r.fillna(0.0)
-                gross = (1 + r) * prev_w
-                port_r = gross.sum() - prev_w.sum()  # 组合简单收益（不算现金部分波动，简化）
-                # 标准化（保持权重和不变）：
-                new_w = gross
-                last_nav *= 1 + port_r
-                prev_w = new_w
-            else:
-                port_r = 0.0
+                overnight = open_mat.iloc[i] / close_mat.iloc[i - 1] - 1.0
+                overnight = overnight.replace([np.inf, -np.inf], np.nan).fillna(0.0)
+                open_factor = 1.0 + float((current_w * overnight).sum())
+                last_nav *= open_factor
+                if open_factor > 0:
+                    current_w = current_w * (1.0 + overnight) / open_factor
 
-            # 是否为调仓日？target_weights 的 date 视为"信号日"，T+1 成交
-            # 所以"在第 i+1 天的开盘"用第 i 天的目标
-            if i + 1 < len(dates) and dates[i] in rebalance_dates:
-                next_dt = dates[i + 1]
-                tgt = tw_wide.loc[dt].fillna(0.0)
-                # 过滤不可成交（在 T+1 的可成交状态）
-                tradeable_next = tradeable_mat.loc[next_dt]
-                limit_up_next = is_limit_up.loc[next_dt].fillna(False)
-                limit_down_next = is_limit_down.loc[next_dt].fillna(False)
+            # T 日收盘生成的目标权重，只在 T+1 开盘执行。
+            signal_dt = dates[i - 1] if i > 0 else None
+            if signal_dt is not None and signal_dt in rebalance_dates:
+                tgt = tw_wide.loc[signal_dt].fillna(0.0)
+                tradeable_open = tradeable_mat.loc[dt] & open_mat.loc[dt].notna()
+                open_gap = (
+                    open_mat.loc[dt] / close_mat.iloc[i - 1] - 1.0
+                ).replace([np.inf, -np.inf], np.nan)
+                want_buy = tgt > current_w
+                want_sell = tgt < current_w
+                blocked = (
+                    (~tradeable_open)
+                    | (want_buy & open_gap.ge(0.099).fillna(False))
+                    | (want_sell & open_gap.le(-0.099).fillna(False))
+                )
 
-                # 想买的（目标权重 > 当前）但 T+1 涨停 → 实际不能成交，回退到当前权重
-                want_buy = tgt > prev_w
-                want_sell = tgt < prev_w
-                blocked = (~tradeable_next) | (want_buy & limit_up_next) | (want_sell & limit_down_next)
+                executed_w = current_w.copy()
+                fixed = float(current_w[blocked].sum())
+                desired = tgt[~blocked].clip(lower=0.0)
+                budget = max(0.0, 1.0 - fixed)
+                desired_total = float(desired.sum())
+                if desired_total > 0:
+                    executed_w.loc[~blocked] = desired * (budget / desired_total)
+                else:
+                    executed_w.loc[~blocked] = 0.0
 
-                executed_w = tgt.where(~blocked, prev_w)
-                # 归一化（避免因为部分被 block 后总权重偏离 1）
-                gross = executed_w.sum()
-                if gross > 0:
-                    executed_w = executed_w / gross
-                # 换手 + 成本（在 T+1 实际产生）
-                tov = (executed_w - prev_w).abs().sum()
-                turnover.loc[next_dt] = tov
+                tov = float((executed_w - current_w).abs().sum())
+                turnover.loc[dt] = tov
                 cost = self.cost_model.turnover_cost(tov)
-                cost_series.loc[next_dt] = cost
-                last_nav *= 1 - cost  # 成本在 T+1 扣
+                cost_series.loc[dt] = cost
+                last_nav *= 1 - cost
                 trade_records.append({
-                    "signal_date": dt,
-                    "execute_date": next_dt,
+                    "signal_date": signal_dt,
+                    "execute_date": dt,
                     "turnover": tov,
                     "cost": cost,
                     "n_holdings": int((executed_w > 0).sum()),
                     "blocked_count": int(blocked.sum()),
                 })
-                prev_w = executed_w
+                current_w = executed_w
 
-            weights_path.loc[dt] = prev_w
+            # 开盘成交后的持仓获得当日开盘到收盘收益。
+            intraday = open_mat.iloc[i].copy()
+            intraday = close_mat.iloc[i] / intraday - 1.0
+            intraday = intraday.replace([np.inf, -np.inf], np.nan).fillna(0.0)
+            close_factor = 1.0 + float((current_w * intraday).sum())
+            last_nav *= close_factor
+            if close_factor > 0:
+                prev_close_w = current_w * (1.0 + intraday) / close_factor
+            else:
+                prev_close_w = current_w
+
+            weights_path.loc[dt] = prev_close_w
             nav.loc[dt] = last_nav
 
         daily_ret = nav.pct_change().fillna(0.0)

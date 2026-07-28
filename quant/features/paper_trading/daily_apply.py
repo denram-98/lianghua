@@ -1,17 +1,18 @@
 """仿真盘日更编排（单一实现）。"""
 from __future__ import annotations
 
+import time
 from datetime import datetime
 from pathlib import Path
 
 import pandas as pd
 
-from quant.common.config import load_ops_config, resolve_repo_path
+from quant.common.config import load_data_config, load_ops_config, resolve_repo_path
 from quant.data.codes import normalize_stock_code
 from quant.features.data_ingestion import (
     build_tradable_universe,
+    build_realtime_for_open,
     load_prices_from_experiment,
-    build_realtime_from_data_config,
 )
 from quant.features.portfolio_construction import make_cost_model
 from quant.paper.portfolio import ensure_today_open_nav
@@ -85,39 +86,141 @@ def _supplement_open_prices(
     prices: pd.DataFrame,
     execute_date: pd.Timestamp,
     codes: list[str],
+    *,
+    data_cfg: dict | None = None,
+    sleep_fn=time.sleep,
 ) -> pd.DataFrame:
-    """执行日开盘价缺失时，用实时行情补齐（仅补仍缺失的代码）。"""
-    missing = _codes_needing_open_supplement(prices, execute_date, codes)
+    """用开盘专用接口补价；现价、旧缓存和未验证报价都不可成交。"""
+    frame = prices.copy()
+    frame["date"] = pd.to_datetime(frame["date"])
+    frame["code"] = frame["code"].astype(str).map(normalize_stock_code)
+    execute_date = pd.Timestamp(execute_date).normalize()
+    audit_defaults = {
+        "price_source": None,
+        "price_asof": None,
+        "open_verified": False,
+        "fallback_sources": "",
+        "open_status": "data_error",
+        "open_message": "",
+    }
+    for col, default in audit_defaults.items():
+        if col not in frame.columns:
+            frame[col] = default
+
+    day_mask = frame["date"] == execute_date
+    valid_local = day_mask & frame["open"].notna() & (frame["open"] > 0)
+    frame.loc[valid_local, "price_source"] = frame.loc[
+        valid_local, "price_source"
+    ].fillna("local_daily")
+    frame.loc[valid_local, "price_asof"] = frame.loc[
+        valid_local, "price_asof"
+    ].fillna(execute_date + pd.Timedelta(hours=9, minutes=30))
+    frame.loc[valid_local, "open_verified"] = True
+    frame.loc[valid_local, "open_status"] = "verified"
+
+    local_suspended: set[str] = set()
+    if "is_suspended" in frame.columns:
+        suspended_mask = day_mask & frame["is_suspended"].fillna(False).astype(bool)
+        local_suspended = set(frame.loc[suspended_mask, "code"])
+        frame.loc[suspended_mask, "open_status"] = "suspended"
+
+    missing = _codes_needing_open_supplement(frame, execute_date, codes)
+    pending = [code for code in missing if code not in local_suspended]
     if not missing:
-        return prices
-    try:
-        rt_mgr = build_realtime_from_data_config()
-        quotes = rt_mgr.get_quotes(missing)
-        rows: list[dict] = []
-        for q in quotes:
-            open_p = q.open_price or q.price
-            close_p = q.price or q.open_price
-            if open_p is None and close_p is None:
-                continue
-            rows.append(
-                {
-                    "date": pd.Timestamp(execute_date).strftime("%Y-%m-%d"),
-                    "code": normalize_stock_code(q.code),
-                    "open": open_p,
-                    "close": close_p,
-                    "is_suspended": False,
-                    "is_st": False,
-                }
+        return frame
+
+    cfg = data_cfg if data_cfg is not None else load_data_config()
+    open_cfg = cfg.get("realtime", {}).get("open_execution", {})
+    retry_seconds = [int(v) for v in open_cfg.get("retry_seconds", [0, 10, 30, 60])]
+    retry_seconds = sorted({max(0, value) for value in retry_seconds}) or [0]
+    if execute_date != pd.Timestamp.now().normalize():
+        retry_seconds = [0]
+    manager = build_realtime_for_open(cfg)
+    results_by_code: dict[str, object] = {}
+    started = time.monotonic()
+
+    for retry_at in retry_seconds:
+        if not pending:
+            break
+        wait_for = retry_at - (time.monotonic() - started)
+        if wait_for > 0:
+            sleep_fn(wait_for)
+        results = manager.get_open_quotes(
+            pending,
+            execute_date,
+            earliest_time=str(open_cfg.get("earliest_quote_time", "09:30:00")),
+            min_confirmations=int(open_cfg.get("min_confirmations", 1)),
+            absolute_tolerance=float(open_cfg.get("absolute_tolerance", 0.01)),
+            relative_tolerance=float(open_cfg.get("relative_tolerance", 0.001)),
+        )
+        for result in results:
+            results_by_code[result.code] = result
+        pending = [
+            code
+            for code in pending
+            if getattr(results_by_code.get(code), "status", "data_error")
+            not in {"verified", "suspended"}
+        ]
+
+    replacement_codes = set(results_by_code)
+    if replacement_codes:
+        frame = frame[
+            ~(
+                (frame["date"] == execute_date)
+                & frame["code"].isin(replacement_codes)
             )
-        if rows:
-            prices = pd.concat([prices, pd.DataFrame(rows)], ignore_index=True)
-            print(
-                f"    用实时行情补齐 {len(rows)}/{len(missing)} 只股票的 "
-                f"{pd.Timestamp(execute_date).strftime('%Y-%m-%d')} 开盘价"
-            )
-    except Exception as e:
-        print(f"    实时补价失败: {e}")
-    return prices
+        ]
+
+    rows: list[dict] = []
+    for code in missing:
+        if code in local_suspended:
+            continue
+        result = results_by_code.get(code)
+        status = getattr(result, "status", "data_error")
+        verified = bool(getattr(result, "open_verified", False))
+        open_price = getattr(result, "open_price", None) if verified else None
+        rows.append(
+            {
+                "date": execute_date,
+                "code": code,
+                "open": open_price,
+                "close": open_price,
+                "is_suspended": status == "suspended",
+                "is_st": False,
+                "price_source": getattr(result, "price_source", None),
+                "price_asof": getattr(result, "price_asof", None),
+                "open_verified": verified,
+                "fallback_sources": "|".join(
+                    getattr(result, "fallback_sources", []) or []
+                ),
+                "open_status": status,
+                "open_message": getattr(result, "message", "no_result"),
+            }
+        )
+    if rows:
+        frame = pd.concat([frame, pd.DataFrame(rows)], ignore_index=True)
+
+    verified_count = sum(row["open_verified"] for row in rows)
+    status_counts = pd.Series(
+        [row["open_status"] for row in rows]
+        + ["suspended"] * len(local_suspended),
+        dtype="object",
+    ).value_counts()
+    print(
+        f"    开盘报价补齐 {verified_count}/{len(missing)}；"
+        f"状态={status_counts.to_dict()}"
+    )
+    unresolved = sum(
+        row["open_status"] not in {"verified", "suspended"} for row in rows
+    )
+    unresolved_ratio = unresolved / max(1, len(codes))
+    max_ratio = float(open_cfg.get("max_unresolved_ratio", 0.20))
+    if unresolved_ratio > max_ratio:
+        raise RuntimeError(
+            "开盘行情未验证比例超限，终止整个调仓："
+            f"{unresolved}/{len(codes)}={unresolved_ratio:.1%} > {max_ratio:.1%}"
+        )
+    return frame
 
 
 def run_paper_daily_update(

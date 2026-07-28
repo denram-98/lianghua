@@ -77,7 +77,7 @@ def main() -> None:
     parser.add_argument(
         "--no-financials",
         action="store_true",
-        help="跳过财务指标 enrichment（fina_indicator → roe/净利率等）",
+        help="跳过多源财务指标 enrichment（Tushare/AkShare → roe/净利率等）",
     )
     parser.add_argument(
         "--config",
@@ -87,7 +87,7 @@ def main() -> None:
     parser.add_argument(
         "--morning",
         action="store_true",
-        help="盘前轻量模式：仅增量 K 线，跳过元数据/财务全量补全（morning 编排默认）",
+        help="盘前模式：增量 K 线、延续财务快照，并仅在刷新到期时联网更新财报",
     )
 
     args = parser.parse_args()
@@ -150,7 +150,7 @@ def main() -> None:
 
     if args.morning:
         logger.info(
-            "盘前轻量拉数：仅补上一交易日 K 线，跳过元数据/财务全量补全"
+            "盘前拉数：补上一交易日 K 线；财务快照按需延续/定期刷新"
         )
     logger.info("拉取 start=%s end=%s -> %s", start, end, out_file)
 

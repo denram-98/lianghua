@@ -24,8 +24,15 @@
 | T+1 | `BacktestEngine.enforce_t_plus_1` |
 | 涨停不可买 | 引擎 `_infer_tradeable` |
 | 跌停不可卖 | 同上 |
-| 停牌 | `tradeable=False` |
+| 停牌 | `tradeable=False`；当日缺行情行时沿用上一有效收盘价估值 |
 | 流动性 | `max_participation`（默认 10% 日成交量） |
+
+模拟盘中，被涨跌停或停牌阻止的订单记录为 `status=blocked`、实际
+`shares=0`，原持仓股数严格不变。每次成交后强制检查：
+
+`成交前净值 - 交易成本 = 成交后现金 + 成交后持仓市值`
+
+超过容差时直接终止运行，禁止保存不守恒的持仓状态。
 
 ## 4. 成本模型
 

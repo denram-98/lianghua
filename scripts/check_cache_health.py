@@ -15,7 +15,12 @@ import pandas as pd
 
 from quant.common.config import get_repo_root, load_data_config
 from quant.data.metadata import metadata_needs_refresh
-from quant.data.tushare_financials import FINANCIAL_COLUMNS, needs_financial_enrich
+from quant.data.financials import (
+    FINANCIAL_COLUMNS,
+    FINANCIAL_LINEAGE_COLUMNS,
+    latest_financial_coverage,
+    needs_financial_enrich,
+)
 
 
 def main() -> int:
@@ -50,12 +55,15 @@ def main() -> int:
     print("\n=== 财务 ===")
     fin_bad = needs_financial_enrich(df)
     print(f"需要补全: {fin_bad}")
+    print(f"  策略指标覆盖率: {latest_financial_coverage(df):.1%}")
     for col in FINANCIAL_COLUMNS:
         if col in df.columns:
             n = int(d[col].notna().sum())
             print(f"  {col}: {n}/{len(d)} 有值")
         else:
             print(f"  {col}: 列不存在")
+    for col in FINANCIAL_LINEAGE_COLUMNS:
+        print(f"  {col}: {'存在' if col in df.columns else '列不存在'}")
     if fin_bad:
         print("  → 建议: python scripts/enrich_financials.py")
 

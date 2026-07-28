@@ -25,12 +25,17 @@ function Register-QuantTask {
     param(
         [string]$Name,
         [string]$Time,      # HH:mm
-        [string]$ScriptRel
+        [string]$ScriptRel,
+        [string]$Arguments = ""
     )
     $TaskName = "Quant$name"
+    $ActionArguments = "`"$RepoRoot\$ScriptRel`""
+    if ($Arguments) {
+        $ActionArguments = "$ActionArguments $Arguments"
+    }
     $Action = New-ScheduledTaskAction `
         -Execute $Python `
-        -Argument "`"$RepoRoot\$ScriptRel`"" `
+        -Argument $ActionArguments `
         -WorkingDirectory $RepoRoot
     $Trigger = New-ScheduledTaskTrigger -Weekly -DaysOfWeek Monday,Tuesday,Wednesday,Thursday,Friday -At $Time
     $Settings = New-ScheduledTaskSettingsSet `
@@ -39,13 +44,14 @@ function Register-QuantTask {
         -StartWhenAvailable `
         -ExecutionTimeLimit (New-TimeSpan -Hours 8)
     Register-ScheduledTask -TaskName $TaskName -Action $Action -Trigger $Trigger -Settings $Settings -Force | Out-Null
-    Write-Host "已注册: $TaskName @ 工作日 $Time -> $ScriptRel"
+    $DisplayCommand = "$ScriptRel $Arguments".Trim()
+    Write-Host "已注册: $TaskName @ 工作日 $Time -> $DisplayCommand"
 }
 
 Register-QuantTask -Name "Fetch"   -Time "07:30" -ScriptRel "scripts\fetch_market_data.py"
 Register-QuantTask -Name "Morning" -Time "08:30" -ScriptRel "scripts\run_morning.py"
 Register-QuantTask -Name "OpenExecute" -Time "09:31" -ScriptRel "scripts\run_open_execute.py"
-Register-QuantTask -Name "Monitor" -Time "09:25" -ScriptRel "scripts\monitor.py --loop"
+Register-QuantTask -Name "Monitor" -Time "09:25" -ScriptRel "scripts\monitor.py" -Arguments "--loop"
 Register-QuantTask -Name "Eod"     -Time "16:05" -ScriptRel "scripts\eod_review.py"
 
 Write-Host ""

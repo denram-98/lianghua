@@ -9,6 +9,11 @@ from typing import Iterable, List, Optional
 import pandas as pd
 
 from .loader import REQUIRED_COLUMNS, DataLoader
+from .coverage import (
+    PRICE_LINEAGE_COLUMNS,
+    coverage_manifest_path,
+    write_coverage_manifest,
+)
 from .fetchers import (
     AkshareSource,
     BaostockSource,
@@ -23,7 +28,15 @@ from .metadata import (
     build_metadata_maps,
     metadata_needs_refresh,
 )
-from .tushare_financials import enrich_prices_with_financials, needs_financial_enrich
+from .financials import (
+    FinancialDataError,
+    carry_forward_financials,
+    enrich_prices_with_financials,
+    financial_refresh_due,
+    latest_financial_coverage,
+    needs_financial_enrich,
+    write_financial_manifest,
+)
 from .tushare_metadata import enrich_prices_with_tushare, needs_tushare_daily_enrich
 from .source_policy import normalize_daily_sources
 from .calendar import (
@@ -46,6 +59,7 @@ def build_fetcher(
     circuit_fail_threshold: int = 3,
     circuit_cooldown_seconds: float = 120.0,
     supplement_missing_fields: bool = True,
+    supplement_missing_dates: bool = True,
     supplement_max_sources: int = 1,
     in_memory_cache_ttl_seconds: float = 300.0,
     ensure_akshare_backup: bool = True,
@@ -87,6 +101,7 @@ def build_fetcher(
         circuit_fail_threshold=circuit_fail_threshold,
         circuit_cooldown_seconds=circuit_cooldown_seconds,
         supplement_missing_fields=supplement_missing_fields,
+        supplement_missing_dates=supplement_missing_dates,
         supplement_max_sources=supplement_max_sources,
         in_memory_cache_ttl_seconds=in_memory_cache_ttl_seconds,
         bypass_proxy=bypass_proxy,
@@ -112,6 +127,7 @@ class RealDataLoader(DataLoader):
     circuit_fail_threshold: int = 3
     circuit_cooldown_seconds: float = 120.0
     supplement_missing_fields: bool = True
+    supplement_missing_dates: bool = True
     supplement_max_sources: int = 1
     in_memory_cache_ttl_seconds: float = 300.0
     max_stocks: Optional[int] = None
@@ -131,9 +147,18 @@ class RealDataLoader(DataLoader):
     ensure_akshare_backup: bool = True
     bypass_proxy_for_domestic: bool = True
     bar_frequency: str = "d"
-    enrich_financials: bool = True
+    enrich_financials: bool = False
     financial_announcement_lag_days: int = 1
+    financial_providers: tuple[str, ...] = ("tushare", "akshare")
+    financial_min_latest_coverage: float = 0.80
+    financial_min_metrics_per_stock: int = 3
+    financial_refresh_days: int = 7
+    financial_strict: bool = True
+    financial_panel_path: str | Path | None = None
+    financial_bypass_proxy: bool = False
     checkpoint_per_symbol: bool = False
+    coverage_manifest_enabled: bool = False
+    coverage_manifest_file: str | Path | None = None
 
     def _should_checkpoint(self, cache: Path | None) -> bool:
         return bool(self.checkpoint_per_symbol and cache is not None)
@@ -178,6 +203,27 @@ class RealDataLoader(DataLoader):
         end_s = pd.Timestamp(end or pd.Timestamp.today()).strftime("%Y-%m-%d")
 
         cache = Path(self.cache_path) if self.cache_path else None
+        target_codes: list[str] | None = None
+        if self.coverage_manifest_enabled:
+            target_codes = self._resolve_codes(universe)
+            manifest_file = (
+                Path(self.coverage_manifest_file)
+                if self.coverage_manifest_file
+                else coverage_manifest_path(cache)
+                if cache is not None
+                else None
+            )
+            if manifest_file is None:
+                raise ValueError("启用 coverage manifest 时必须配置 cache_path 或 manifest_file")
+            write_coverage_manifest(
+                manifest_file,
+                universe=self.universe,
+                expected_codes=target_codes,
+                requested_start=start_s,
+                requested_end=end_s,
+                sources=self.sources,
+                bar_frequency=self.bar_frequency,
+            )
         if cache and cache.exists() and self.use_cache_if_exists:
             size_mb = cache.stat().st_size / (1024 * 1024)
             logger.info("从缓存加载: %s (约 %.0f MB，读取中...)", cache, size_mb)
@@ -194,16 +240,18 @@ class RealDataLoader(DataLoader):
             cached = self._maybe_rehydrate_metadata(
                 cached, cache, start_s=start_s, end_s=end_s
             )
+            cached = self._carry_forward_cached_financials(cached, cache)
             cached = self._maybe_enrich_financials(cached, cache, start_s=start_s)
             return self._filter_cached(cached, start_s, end_s, universe)
 
-        codes = self._resolve_codes(universe)
+        codes = target_codes or self._resolve_codes(universe)
         out = self._fetch_and_build(
             codes,
             start_s,
             end_s,
             cache=cache if self._should_checkpoint(cache) else None,
         )
+        out = carry_forward_financials(out)
         out = self._maybe_enrich_financials(out, cache, start_s=start_s)
         if cache and not self._should_checkpoint(cache):
             cache.parent.mkdir(parents=True, exist_ok=True)
@@ -227,6 +275,7 @@ class RealDataLoader(DataLoader):
             circuit_fail_threshold=self.circuit_fail_threshold,
             circuit_cooldown_seconds=self.circuit_cooldown_seconds,
             supplement_missing_fields=self.supplement_missing_fields,
+            supplement_missing_dates=self.supplement_missing_dates,
             supplement_max_sources=self.supplement_max_sources,
             in_memory_cache_ttl_seconds=self.in_memory_cache_ttl_seconds,
             ensure_akshare_backup=self.ensure_akshare_backup,
@@ -297,15 +346,21 @@ class RealDataLoader(DataLoader):
 
         if not frames:
             if checkpoint_enabled and accumulated is not None and not accumulated.empty:
-                return accumulated[REQUIRED_COLUMNS]
+                return accumulated[self._result_columns(accumulated)]
             raise RuntimeError("未获取到任何股票行情，请检查网络或股票池配置")
 
         out = pd.concat(frames, ignore_index=True)
         out = self._maybe_tushare_enrich_bulk(out, codes, start_s, end_s)
-        out = out[REQUIRED_COLUMNS]
+        out = out[self._result_columns(out)]
         if checkpoint_enabled and accumulated is not None:
-            return accumulated[REQUIRED_COLUMNS]
+            return accumulated[self._result_columns(accumulated)]
         return out
+
+    @staticmethod
+    def _result_columns(frame: pd.DataFrame) -> list[str]:
+        return REQUIRED_COLUMNS + [
+            column for column in PRICE_LINEAGE_COLUMNS if column in frame.columns
+        ]
 
     @staticmethod
     def _codes_missing_on_date(
@@ -503,7 +558,42 @@ class RealDataLoader(DataLoader):
         merged["date"] = pd.to_datetime(merged["date"])
         merged["code"] = merged["code"].astype(str).map(normalize_stock_code)
         merged = merged.drop_duplicates(subset=["date", "code"], keep="last")
-        return merged.sort_values(["code", "date"]).reset_index(drop=True)
+        merged = merged.sort_values(["code", "date"]).reset_index(drop=True)
+        # Incremental quote rows do not contain financial columns. Carry the
+        # last disclosed PIT snapshot into those rows before callers persist
+        # the merged cache, otherwise a subsequent process reads nulls.
+        return carry_forward_financials(merged)
+
+    def _carry_forward_cached_financials(
+        self, df: pd.DataFrame, cache: Path
+    ) -> pd.DataFrame:
+        """Repair and persist legacy caches whose latest financial rows are null."""
+        if not self.enrich_financials or df.empty:
+            return carry_forward_financials(df)
+
+        needs_before = needs_financial_enrich(
+            df,
+            min_latest_coverage=self.financial_min_latest_coverage,
+            min_metrics_per_stock=self.financial_min_metrics_per_stock,
+        )
+        out = carry_forward_financials(df)
+        if not needs_before:
+            return out
+
+        needs_after = needs_financial_enrich(
+            out,
+            min_latest_coverage=self.financial_min_latest_coverage,
+            min_metrics_per_stock=self.financial_min_metrics_per_stock,
+        )
+        if needs_after or not self.persist_metadata_to_cache:
+            return out
+
+        cache.parent.mkdir(parents=True, exist_ok=True)
+        tmp = cache.with_suffix(f"{cache.suffix}.tmp")
+        out.to_parquet(tmp, index=False)
+        tmp.replace(cache)
+        logger.info("已将延续后的财务快照回写到 %s", cache)
+        return out
 
     def _fetch_metadata_maps(self, codes: List[str]) -> tuple[dict[str, bool], dict[str, str]]:
         if not self.enrich_industry:
@@ -529,24 +619,54 @@ class RealDataLoader(DataLoader):
     ) -> pd.DataFrame:
         if not self.enrich_financials or df.empty:
             return df
-        if not needs_financial_enrich(df):
-            return df
-        if not resolve_tushare_token(self.tushare_token):
+        needs = needs_financial_enrich(
+            df,
+            min_latest_coverage=self.financial_min_latest_coverage,
+            min_metrics_per_stock=self.financial_min_metrics_per_stock,
+        )
+        refresh_due = bool(
+            cache is not None
+            and financial_refresh_due(
+                cache, refresh_days=self.financial_refresh_days
+            )
+        )
+        if not needs and not refresh_due:
             return df
         codes = sorted(df["code"].astype(str).map(normalize_stock_code).unique())
-        logger.info("缓存财务指标不完整，正在补全 (%d 只)...", len(codes))
-        with domestic_network_session(enabled=self.bypass_proxy_for_domestic):
-            out = enrich_prices_with_financials(
-                df,
-                codes,
-                start_date=start_s,
-                token=self.tushare_token,
-                announcement_lag_days=self.financial_announcement_lag_days,
-            )
+        reason = "覆盖率/PIT 血缘不完整" if needs else "定期刷新到期"
+        logger.info("财务快照%s，正在更新 (%d 只)...", reason, len(codes))
+        with domestic_network_session(enabled=self.financial_bypass_proxy):
+            try:
+                out = enrich_prices_with_financials(
+                    df,
+                    codes,
+                    start_date=start_s,
+                    token=self.tushare_token,
+                    announcement_lag_days=self.financial_announcement_lag_days,
+                    providers=self.financial_providers,
+                    min_latest_coverage=self.financial_min_latest_coverage,
+                    min_metrics_per_stock=self.financial_min_metrics_per_stock,
+                    strict=self.financial_strict and needs,
+                    panel_cache_path=self.financial_panel_path,
+                )
+            except FinancialDataError:
+                logger.exception("财务快照更新后仍不满足策略契约")
+                raise
         if self.persist_metadata_to_cache and cache is not None:
             cache.parent.mkdir(parents=True, exist_ok=True)
             out.to_parquet(cache, index=False)
             logger.info("已回写财务指标到 %s", cache)
+        coverage = latest_financial_coverage(
+            out, min_metrics_per_stock=self.financial_min_metrics_per_stock
+        )
+        if (
+            cache is not None
+            and out.attrs.get("financial_refresh_succeeded", False)
+            and coverage >= self.financial_min_latest_coverage
+        ):
+            write_financial_manifest(
+                cache, providers=self.financial_providers, coverage=coverage
+            )
         return out
 
     def _maybe_rehydrate_metadata(

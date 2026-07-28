@@ -8,6 +8,16 @@ python "final work/pipeline/run_backtest.py"
 
 产出：`reports/backtest/<strategy_name>/`（含 `summary.csv`、`nav.csv`、`report.md`）
 
+历史模拟盘审计：
+
+```bash
+python research/pipeline/run_paper.py
+```
+
+额外产出 `paper_ledger.csv` 和 `paper_trades.csv`。前者逐日记录现金、
+持仓市值、净值和守恒误差；后者区分 `filled` 与 `blocked`，并记录实际
+成交股数、请求股数和成本。
+
 ## 2. 回测假设（与引擎一致）
 
 | 假设 | 值 |
@@ -24,6 +34,7 @@ python "final work/pipeline/run_backtest.py"
 - [ ] 信号未用 `close[t]` 在 `t` 日成交（引擎已 T+1 开盘成交）
 - [ ] 股票池按**当日** `tradeable` 过滤，非今日成分回溯
 - [ ] 涨跌停 / 停牌日未强行换手
+- [ ] `paper_ledger.csv` 的 `conservation_error` 全部在容差内
 - [ ] 报告含年化换手与最大回撤
 
 ## 4. 稳健性压测

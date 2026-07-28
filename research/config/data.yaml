@@ -32,6 +32,10 @@ metadata:
 financial:
   enabled: false
 
+coverage:
+  write_manifest: true
+  manifest_path: data/prices_baostock/prices.coverage.json
+
 fetcher:
   bar_frequency: "5"
   incremental_update: true

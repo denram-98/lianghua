@@ -163,7 +163,7 @@ def run_morning_orchestration(*, use_inprocess_daily: bool = True) -> int:
 
     _log(
         log_path,
-        "  盘前轻量拉数（仅补上一交易日 K 线；元数据/财务请用菜单 1 或 enrich_financials.py）",
+        "  盘前拉数（补上一交易日 K 线；财务快照自动延续并按刷新周期更新）",
     )
     ok, err = _run_subprocess_step(
         "fetch_market_data",

@@ -38,6 +38,7 @@ def financial_value(
     metric_weights: dict[str, float] | None = None,
     *,
     fallback_to_proxy: bool = True,
+    min_metrics_per_stock: int = 3,
 ) -> pd.DataFrame:
     """合成财务价值因子：各指标截面 z-score 后加权求和。
 
@@ -60,7 +61,13 @@ def financial_value(
         )[["date", "code", "metric"]].rename(columns={"metric": col})
         merged = merged.merge(z, on=["date", "code"], how="left")
 
-    merged["value"] = sum(merged[col].fillna(0.0) * w[col] for col in available)
+    numerator = sum(merged[col].fillna(0.0) * w[col] for col in available)
+    denominator = sum(merged[col].notna().astype(float) * w[col] for col in available)
+    valid_count = merged[available].notna().sum(axis=1)
+    required = max(1, min(int(min_metrics_per_stock), len(available)))
+    merged["value"] = (numerator / denominator.where(denominator > 0)).where(
+        valid_count >= required
+    )
     return merged[["date", "code", "value"]]
 
 

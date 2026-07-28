@@ -25,11 +25,19 @@ class MultiFactorStrategy:
     rebalance_freq: str = "M"               # 月末调仓
     factor_weights: dict | None = None      # 因子加权
     value_financial_weights: dict | None = None  # 财务子指标权重
+    financial_fallback_to_proxy: bool = False
+    financial_min_metrics_per_stock: int = 3
+    require_complete_factor: bool = True
 
     def _build_composite(self, prices: pd.DataFrame) -> pd.DataFrame:
         f_mom = momentum(prices, lookback=120, skip=20)
         f_low_vol = volatility_quality(prices, lookback=60)
-        f_value = financial_value(prices, metric_weights=self.value_financial_weights)
+        f_value = financial_value(
+            prices,
+            metric_weights=self.value_financial_weights,
+            fallback_to_proxy=self.financial_fallback_to_proxy,
+            min_metrics_per_stock=self.financial_min_metrics_per_stock,
+        )
 
         ind = prices[["date", "code", "industry"]]
         f_mom = f_mom.merge(ind, on=["date", "code"], how="left").rename(columns={"value": "mom"})
@@ -49,6 +57,7 @@ class MultiFactorStrategy:
              f_low_vol[["date", "code", "low_vol"]],
              f_value[["date", "code", "value"]]],
             weights=self.factor_weights,
+            require_complete=self.require_complete_factor,
         )
 
     def generate_daily_scores(self, prices: pd.DataFrame) -> pd.DataFrame:

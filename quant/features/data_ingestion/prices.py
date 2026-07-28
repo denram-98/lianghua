@@ -8,9 +8,18 @@ from quant.common.config import (
     get_repo_root,
     load_experiment,
     load_profile_yaml,
+    resolve_repo_path,
 )
 from quant.data import CSVLoader, clean_prices
-from quant.data.resample import aggregate_intraday_to_daily, is_intraday_prices
+from quant.data.financials import (
+    attach_financial_panel,
+    attach_financials_from_cache,
+)
+from quant.data.resample import (
+    aggregate_intraday_to_daily,
+    is_intraday_prices,
+    trim_incomplete_latest_sessions,
+)
 
 from .loader_factory import build_real_data_loader_from_experiment
 
@@ -33,6 +42,31 @@ def load_prices_from_experiment(profile: str = PROFILE_OPS) -> pd.DataFrame:
     aggregate = d.get("aggregate_intraday_to_daily", True)
     if aggregate and is_intraday_prices(prices):
         prices = aggregate_intraday_to_daily(prices)
+    if d.get("trim_incomplete_tail", False):
+        prices = trim_incomplete_latest_sessions(
+            prices,
+            min_cross_section_ratio=float(
+                d.get("min_cross_section_ratio", 0.90)
+            ),
+        )
+    financial = d.get("financial") or {}
+    financial_panel = financial.get("panel_path")
+    financial_cache = financial.get("cache_path")
+    if financial.get("enabled", False) and financial_panel:
+        prices = attach_financial_panel(
+            prices,
+            resolve_repo_path(str(financial_panel)),
+            announcement_lag_days=int(
+                financial.get("announcement_lag_days", 1)
+            ),
+            strict=bool(financial.get("required", True)),
+        )
+    elif financial.get("enabled", False) and financial_cache:
+        prices = attach_financials_from_cache(
+            prices,
+            resolve_repo_path(str(financial_cache)),
+            strict=bool(financial.get("required", True)),
+        )
     return prices
 
 

@@ -75,9 +75,21 @@ def load_data_config() -> dict[str, Any]:
     return load_yaml(get_config_dir() / "data.yaml")
 
 
+@lru_cache(maxsize=1)
+def load_strategy_config() -> dict[str, Any]:
+    """读取研究与日常运维共用的唯一 Strategy Specification。"""
+    strategy = load_yaml(get_config_dir() / "strategy.yaml")
+    if not strategy:
+        raise ValueError("缺少共享策略配置: config/strategy.yaml")
+    return strategy
+
+
 @lru_cache(maxsize=2)
 def load_experiment(profile: str = PROFILE_OPS) -> dict[str, Any]:
-    return load_profile_yaml("experiment.yaml", profile)
+    experiment = load_profile_yaml("experiment.yaml", profile)
+    # profile 只定义数据 Adapter 与 Rebalance Policy；策略规格始终来自根配置。
+    experiment["strategy"] = dict(load_strategy_config())
+    return experiment
 
 
 def load_fw_yaml(name: str) -> dict[str, Any]:

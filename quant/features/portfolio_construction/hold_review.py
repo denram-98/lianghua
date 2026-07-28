@@ -6,7 +6,12 @@ import pandas as pd
 from quant.risk import apply_limits
 
 from .limits import make_risk_limits
-from .weight_builder import normalize_signals
+from .weight_builder import (
+    TARGET_WEIGHT_COLUMNS,
+    _rank_tradeable_day,
+    explained_weight_rows,
+    normalize_signals,
+)
 
 
 def _merge_tradeable_scores(
@@ -22,10 +27,7 @@ def _merge_tradeable_scores(
 
 
 def _rank_day(g: pd.DataFrame) -> pd.DataFrame:
-    g = g[g["tradeable"].fillna(False)].dropna(subset=["score"])
-    if g.empty:
-        return g
-    return g.sort_values("score", ascending=False).reset_index(drop=True)
+    return _rank_tradeable_day(g)
 
 
 def _select_holdings(
@@ -39,8 +41,6 @@ def _select_holdings(
     if ranked.empty:
         return []
 
-    ranked = ranked.copy()
-    ranked["rank"] = range(1, len(ranked) + 1)
     rank_map = dict(zip(ranked["code"], ranked["rank"]))
     keep_threshold = n_holdings + max(0, hold_buffer)
 
@@ -62,14 +62,24 @@ def _codes_to_weight_rows(
     dt: pd.Timestamp,
     codes: list[str],
     *,
+    ranked: pd.DataFrame,
+    previous_codes: set[str],
     industry_map: pd.Series,
     limits,
+    factor_weights: dict[str, float] | None,
 ) -> list[dict]:
     if not codes:
         return []
     w = pd.Series(1.0 / len(codes), index=codes)
     w = apply_limits(w, industry_map=industry_map.reindex(w.index), limits=limits)
-    return [{"date": dt, "code": code, "weight": float(weight)} for code, weight in w.items()]
+    return explained_weight_rows(
+        dt,
+        ranked,
+        w,
+        previous_codes=previous_codes,
+        factor_weights=factor_weights,
+        hold_review=True,
+    )
 
 
 def hold_review_weights_for_date(
@@ -80,6 +90,7 @@ def hold_review_weights_for_date(
     previous_codes: set[str] | list[str] | None = None,
     n_holdings: int,
     hold_buffer: int = 0,
+    factor_weights: dict[str, float] | None = None,
 ) -> pd.DataFrame:
     """单日持有审查：基于昨日持仓与当日得分，输出目标权重。"""
     merged = _merge_tradeable_scores(prices, signals)
@@ -95,8 +106,16 @@ def hold_review_weights_for_date(
     )
     limits = make_risk_limits()
     industry_map = prices.drop_duplicates("code").set_index("code")["industry"]
-    rows = _codes_to_weight_rows(dt, codes, industry_map=industry_map, limits=limits)
-    return pd.DataFrame(rows)
+    rows = _codes_to_weight_rows(
+        dt,
+        codes,
+        ranked=ranked,
+        previous_codes=prev,
+        industry_map=industry_map,
+        limits=limits,
+        factor_weights=factor_weights,
+    )
+    return pd.DataFrame(rows, columns=TARGET_WEIGHT_COLUMNS)
 
 
 def signals_to_hold_review_weights(
@@ -105,6 +124,7 @@ def signals_to_hold_review_weights(
     *,
     n_holdings: int,
     hold_buffer: int = 0,
+    factor_weights: dict[str, float] | None = None,
 ) -> pd.DataFrame:
     """全历史逐日持有审查（回测/仿真用）。"""
     merged = _merge_tradeable_scores(prices, signals)
@@ -115,9 +135,10 @@ def signals_to_hold_review_weights(
     rows: list[dict] = []
     for dt in sorted(merged["date"].unique()):
         ranked = _rank_day(merged[merged["date"] == dt])
+        previous = set(holdings)
         codes = _select_holdings(
             ranked,
-            previous_codes=holdings,
+            previous_codes=previous,
             n_holdings=n_holdings,
             hold_buffer=hold_buffer,
         )
@@ -126,8 +147,11 @@ def signals_to_hold_review_weights(
             _codes_to_weight_rows(
                 pd.Timestamp(dt),
                 codes,
+                ranked=ranked,
+                previous_codes=previous,
                 industry_map=industry_map,
                 limits=limits,
+                factor_weights=factor_weights,
             )
         )
-    return pd.DataFrame(rows)
+    return pd.DataFrame(rows, columns=TARGET_WEIGHT_COLUMNS)

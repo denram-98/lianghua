@@ -29,8 +29,16 @@ metadata:
   use_adj_factor: true
   akshare_fallback: true     # 元数据：Tushare 缺口由 AkShare 补
 financial:
-  enabled: true              # 拉取 fina_indicator 并写入 prices.parquet（需 Tushare 约 2000 积分）
+  enabled: true              # 多源财务快照；Tushare 不可用时自动使用 AkShare
   announcement_lag_days: 1   # 公告日后 N 个交易日才可用于信号（防未来函数）
+  providers: [tushare, akshare]  # 无 Token 时自动走 AkShare/东方财富
+  min_latest_coverage: 0.80
+  min_metrics_per_stock: 3
+  refresh_days: 7            # 到期才联网刷新；新增行情日先延续最后已披露快照
+  strict: true               # 首次构建/覆盖不足时获取失败即中止
+  history_start: "2020-01-01"
+  panel_path: data/financials/financial_snapshots.parquet
+  bypass_proxy: false         # 财务端点可走现有代理；行情端仍按 network 配置
 
 fetcher:
   incremental_update: true   # 有缓存时自动补最新交易日 K 线（morning/fetch 默认开启）
@@ -52,6 +60,18 @@ realtime:
   supplement_max_sources: 1
   quote_cache_ttl_seconds: 30
   source_cache_ttl_seconds: 600
+  open_execution:
+    # 开盘成交不使用普通现价缓存；全市场源只保留极短缓存。
+    source_priority: "tushare,tencent,akshare_sina,akshare_em,efinance"
+    quote_cache_ttl_seconds: 0
+    source_cache_ttl_seconds: 5
+    supplement_max_sources: 5
+    retry_seconds: [0, 10, 30, 60]
+    earliest_quote_time: "09:30:00"
+    min_confirmations: 1
+    absolute_tolerance: 0.01
+    relative_tolerance: 0.001
+    max_unresolved_ratio: 0.20
 
 output:
   dir: data/prices

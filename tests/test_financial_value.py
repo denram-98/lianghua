@@ -52,3 +52,20 @@ def test_financial_value_fallback_without_columns(mock_prices):
     out = financial_value(prices, fallback_to_proxy=True)
     assert len(out) == len(proxy)
     assert out["value"].notna().sum() > 0
+
+
+def test_financial_value_does_not_turn_missing_metrics_into_zero(mock_prices):
+    prices = clean_prices(_prices_with_financials(mock_prices))
+    dt = prices["date"].max()
+    day = prices[prices["date"] == dt].copy()
+    target = day.index[0]
+    day.loc[target, ["roe", "net_margin", "roa", "profit_yoy", "revenue_yoy"]] = np.nan
+
+    out = financial_value(
+        day,
+        fallback_to_proxy=False,
+        min_metrics_per_stock=3,
+    )
+
+    code = day.loc[target, "code"]
+    assert out.loc[out["code"] == code, "value"].isna().all()

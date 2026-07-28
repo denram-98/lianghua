@@ -7,6 +7,14 @@ from .value import (
 )
 from .quality import volatility_quality
 from .neutralize import industry_neutral, size_neutral, cross_section_zscore
+from .zoo import (
+    AlphaZoo,
+    FactorAdmissionRecord,
+    FactorDefinition,
+    build_default_alpha_zoo,
+    file_sha256,
+    policy_sha256,
+)
 
 __all__ = [
     "Factor",
@@ -20,4 +28,10 @@ __all__ = [
     "industry_neutral",
     "size_neutral",
     "cross_section_zscore",
+    "AlphaZoo",
+    "FactorAdmissionRecord",
+    "FactorDefinition",
+    "build_default_alpha_zoo",
+    "file_sha256",
+    "policy_sha256",
 ]

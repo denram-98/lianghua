@@ -10,6 +10,7 @@ from typing import Optional, Sequence
 
 import pandas as pd
 
+from quant.data.calendar import trading_days_between
 from quant.data.proxy_policy import domestic_network_session
 
 logger = logging.getLogger(__name__)
@@ -76,6 +77,7 @@ class MultiSourceFetcher:
         circuit_fail_threshold: int = 3,
         circuit_cooldown_seconds: float = 120.0,
         supplement_missing_fields: bool = True,
+        supplement_missing_dates: bool = True,
         supplement_max_sources: int = 1,
         in_memory_cache_ttl_seconds: float = 300.0,
         bypass_proxy: bool = True,
@@ -85,6 +87,7 @@ class MultiSourceFetcher:
         self.sources = list(sources)
         self.sleep_range = sleep_range
         self.supplement_missing_fields = bool(supplement_missing_fields)
+        self.supplement_missing_dates = bool(supplement_missing_dates)
         self.supplement_max_sources = max(0, int(supplement_max_sources))
         self.in_memory_cache_ttl_seconds = max(0.0, float(in_memory_cache_ttl_seconds))
         self.bypass_proxy = bool(bypass_proxy)
@@ -121,6 +124,8 @@ class MultiSourceFetcher:
                 normalized = self._normalize_result(df, code)
                 if normalized.empty:
                     raise DataFetchError("empty")
+                normalized["price_source"] = src.name
+                normalized["fallback_sources"] = ""
 
                 if self._breaker:
                     self._breaker.record_success(src.name)
@@ -129,15 +134,14 @@ class MultiSourceFetcher:
                     primary = normalized
                     primary_source = src.name
                     logger.info("[%s] %s 成功 %d 行", src.name, code, len(primary))
-                    if not self.supplement_missing_fields or not self._needs_supplement(primary):
+                    if not self._needs_supplement(primary, start=start, end=end):
                         self._cache_set(cache_key, primary)
                         return primary
                     continue
 
                 if (
-                    self.supplement_missing_fields
-                    and supplement_attempts < self.supplement_max_sources
-                    and self._needs_supplement(primary)
+                    supplement_attempts < self.supplement_max_sources
+                    and self._needs_supplement(primary, start=start, end=end)
                 ):
                     supplement_attempts += 1
                     primary, merged_fields = self._supplement(primary, normalized)
@@ -149,7 +153,7 @@ class MultiSourceFetcher:
                             ",".join(merged_fields),
                             primary_source,
                         )
-                    if not self._needs_supplement(primary):
+                    if not self._needs_supplement(primary, start=start, end=end):
                         break
             except Exception as e:
                 last_err = e
@@ -210,12 +214,26 @@ class MultiSourceFetcher:
         out = out[existing]
         return out.dropna(subset=[c for c in ("date", "code", "close") if c in out.columns]).reset_index(drop=True)
 
-    @staticmethod
-    def _needs_supplement(df: pd.DataFrame) -> bool:
-        missing_cols = [c for c in SUPPLEMENT_COLUMNS if c not in df.columns]
-        if missing_cols:
-            return True
-        return bool(df[SUPPLEMENT_COLUMNS].isna().any().any())
+    def _needs_supplement(
+        self,
+        df: pd.DataFrame,
+        *,
+        start: str,
+        end: str,
+    ) -> bool:
+        if self.supplement_missing_fields:
+            missing_cols = [c for c in SUPPLEMENT_COLUMNS if c not in df.columns]
+            if missing_cols or df[SUPPLEMENT_COLUMNS].isna().any().any():
+                return True
+        if self.supplement_missing_dates:
+            expected = {
+                pd.Timestamp(day).normalize()
+                for day in trading_days_between(start, end)
+            }
+            observed = set(pd.to_datetime(df["date"]).dt.normalize())
+            if expected - observed:
+                return True
+        return False
 
     @staticmethod
     def _supplement(primary: pd.DataFrame, fallback: pd.DataFrame) -> tuple[pd.DataFrame, list[str]]:
@@ -223,9 +241,11 @@ class MultiSourceFetcher:
         merged = primary.merge(
             fallback,
             on=["date", "code"],
-            how="left",
+            how="outer",
             suffixes=("", "_fb"),
+            indicator=True,
         )
+        supplemented_rows = merged["_merge"].eq("right_only")
         for col in SUPPLEMENT_COLUMNS:
             fb_col = f"{col}_fb"
             if col not in merged.columns and fb_col in merged.columns:
@@ -233,13 +253,35 @@ class MultiSourceFetcher:
                 merged_fields.append(col)
                 continue
             if col in merged.columns and fb_col in merged.columns:
-                before = merged[col].isna().sum()
+                missing = merged[col].isna() & merged[fb_col].notna()
+                before = int(merged[col].isna().sum())
                 merged[col] = merged[col].where(~merged[col].isna(), merged[fb_col])
-                after = merged[col].isna().sum()
+                supplemented_rows |= missing
+                after = int(merged[col].isna().sum())
                 if after < before:
                     merged_fields.append(col)
-        keep = [c for c in merged.columns if not c.endswith("_fb")]
-        return merged[keep].copy(), merged_fields
+        if "price_source_fb" in merged.columns:
+            merged["price_source"] = merged["price_source"].fillna(
+                merged["price_source_fb"]
+            )
+            fallback_name = merged["price_source_fb"].fillna("").astype(str)
+            existing = merged["fallback_sources"].fillna("").astype(str)
+            add_fallback = supplemented_rows & fallback_name.ne("")
+            merged.loc[add_fallback, "fallback_sources"] = [
+                ",".join(dict.fromkeys(filter(None, (old, new))))
+                for old, new in zip(
+                    existing[add_fallback], fallback_name[add_fallback]
+                )
+            ]
+        keep = [
+            c
+            for c in merged.columns
+            if not c.endswith("_fb") and c != "_merge"
+        ]
+        return (
+            merged[keep].sort_values(["code", "date"]).reset_index(drop=True),
+            sorted(set(merged_fields)),
+        )
 
     def _throttle(self) -> None:
         time.sleep(random.uniform(*self.sleep_range))

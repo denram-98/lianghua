@@ -122,32 +122,44 @@ def _generate_target_weights(signal_date: str, prices: pd.DataFrame) -> Path:
 
     exp_cfg = load_experiment()
     s_cfg = exp_cfg["strategy"]
+    p_cfg = exp_cfg.get("portfolio", {})
     n_hold = int(s_cfg.get("n_holdings", 40))
-    mode = str(s_cfg.get("rebalance_mode", "full")).lower()
+    mode = str(p_cfg.get("rebalance_mode", "full")).lower()
 
     prices = _prices_through_signal_date(prices, signal_date)
     prices = build_tradable_universe(prices)
     signal_ts = pd.Timestamp(signal_date)
 
     strat = make_strategy()
-    signals = generate_strategy_scores(strat, prices, strategy_cfg=s_cfg)
+    signals = generate_strategy_scores(strat, prices, portfolio_cfg=p_cfg)
+
+    ops = load_ops_config()
+    state_path = resolve_repo_path(
+        ops.get("paths", {}).get(
+            "paper_state", "final work/reports/paper/portfolio_state.json"
+        )
+    )
+    state = load_state(state_path)
+    previous_codes = set(state.holdings.keys())
 
     if mode == "hold_review":
-        ops = load_ops_config()
-        state_path = resolve_repo_path(
-            ops.get("paths", {}).get("paper_state", "final work/reports/paper/portfolio_state.json")
-        )
-        state = load_state(state_path)
         today_w = hold_review_weights_for_date(
             prices,
             signals,
             signal_ts,
-            previous_codes=set(state.holdings.keys()),
+            previous_codes=previous_codes,
             n_holdings=n_hold,
-            hold_buffer=int(s_cfg.get("hold_buffer", 0)),
+            hold_buffer=int(p_cfg.get("hold_buffer", 0)),
+            factor_weights=s_cfg.get("factor_weights"),
         )
     else:
-        target_weights = build_target_weights(prices, signals, strategy_cfg=s_cfg)
+        target_weights = build_target_weights(
+            prices,
+            signals,
+            strategy_cfg=s_cfg,
+            portfolio_cfg=p_cfg,
+            previous_codes=previous_codes,
+        )
         today_w = target_weights[target_weights["date"] == signal_ts]
 
     if today_w.empty:

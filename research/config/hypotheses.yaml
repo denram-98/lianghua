@@ -1,0 +1,90 @@
+# 正式因子研究假设注册表
+# 当前三项均晚于 2024 固定 OOS，必须诚实标记为 retrospective。
+schema_version: 1
+hypotheses:
+  - hypothesis_id: medium_term_momentum_persistence
+    version: 1.0.0
+    title: 中期动量持续性
+    statement: 中期动量在 CSI 500 固定样本外具有正向五日 Rank IC。
+    rationale: 投资者反应不足与信息扩散延迟可能带来中期价格延续。
+    registration_mode: retrospective
+    registered_at: "2026-07-26T00:00:00+08:00"
+    universe: csi500
+    horizon_days: 5
+    factor_bindings:
+      - factor_ref: momentum@1.0.0
+        parameters_sha256: bbc5c6ecc09d42b24625d06f0e660f5077916c8e6394071bbdbedc2bcf180bf1
+        role: primary
+    negation_conditions:
+      - condition_id: non_positive_oos_ic
+        factor_ref: momentum@1.0.0
+        parameters_sha256: bbc5c6ecc09d42b24625d06f0e660f5077916c8e6394071bbdbedc2bcf180bf1
+        metric: oos_ic_mean
+        operator: lte
+        threshold: 0.0
+        description: 固定样本外平均 Rank IC 不为正。
+      - condition_id: non_positive_median_fold_ic
+        factor_ref: momentum@1.0.0
+        parameters_sha256: bbc5c6ecc09d42b24625d06f0e660f5077916c8e6394071bbdbedc2bcf180bf1
+        metric: median_fold_ic
+        operator: lte
+        threshold: 0.0
+        description: Walk-Forward 折中位 Rank IC 不为正。
+
+  - hypothesis_id: low_volatility_effect
+    version: 1.0.0
+    title: 低波动效应
+    statement: 较低历史波动率在 CSI 500 固定样本外具有正向五日 Rank IC。
+    rationale: 高波动股票的偏好溢价与约束错配可能造成低波动股票风险调整后占优。
+    registration_mode: retrospective
+    registered_at: "2026-07-26T00:00:00+08:00"
+    universe: csi500
+    horizon_days: 5
+    factor_bindings:
+      - factor_ref: low_volatility@1.0.0
+        parameters_sha256: 0d6bf535300c7d36f01bd5ca08ce39426b51ac2c5e4eae645239bc4150377176
+        role: primary
+    negation_conditions:
+      - condition_id: non_positive_oos_ic
+        factor_ref: low_volatility@1.0.0
+        parameters_sha256: 0d6bf535300c7d36f01bd5ca08ce39426b51ac2c5e4eae645239bc4150377176
+        metric: oos_ic_mean
+        operator: lte
+        threshold: 0.0
+        description: 固定样本外平均 Rank IC 不为正。
+      - condition_id: non_positive_median_fold_ic
+        factor_ref: low_volatility@1.0.0
+        parameters_sha256: 0d6bf535300c7d36f01bd5ca08ce39426b51ac2c5e4eae645239bc4150377176
+        metric: median_fold_ic
+        operator: lte
+        threshold: 0.0
+        description: Walk-Forward 折中位 Rank IC 不为正。
+
+  - hypothesis_id: pit_financial_value_quality
+    version: 1.0.0
+    title: PIT 财务价值质量效应
+    statement: 按公告日 PIT 对齐的盈利能力与成长合成因子在 CSI 500 固定样本外具有正向五日 Rank IC。
+    rationale: 盈利能力和成长信息被价格吸收存在延迟，且严格 PIT 对齐可避免未来信息污染。
+    registration_mode: retrospective
+    registered_at: "2026-07-26T00:00:00+08:00"
+    universe: csi500
+    horizon_days: 5
+    factor_bindings:
+      - factor_ref: financial_value@1.0.0
+        parameters_sha256: 9d71e62fb84a255621fd9ea39b200497900e847bf42e0dd926b53d4c267c7ad1
+        role: primary
+    negation_conditions:
+      - condition_id: non_positive_oos_ic
+        factor_ref: financial_value@1.0.0
+        parameters_sha256: 9d71e62fb84a255621fd9ea39b200497900e847bf42e0dd926b53d4c267c7ad1
+        metric: oos_ic_mean
+        operator: lte
+        threshold: 0.0
+        description: 固定样本外平均 Rank IC 不为正。
+      - condition_id: non_positive_median_fold_ic
+        factor_ref: financial_value@1.0.0
+        parameters_sha256: 9d71e62fb84a255621fd9ea39b200497900e847bf42e0dd926b53d4c267c7ad1
+        metric: median_fold_ic
+        operator: lte
+        threshold: 0.0
+        description: Walk-Forward 折中位 Rank IC 不为正。

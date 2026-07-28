@@ -59,3 +59,29 @@ def build_realtime_for_monitor(
         source_cache_ttl_seconds=float(rt.get("source_cache_ttl_seconds", 600)),
         bypass_proxy=bypass_proxy_enabled(cfg),
     )
+
+
+def build_realtime_for_open(
+    cfg: dict[str, Any] | None = None,
+) -> RealtimeFetcherManager:
+    """开盘成交专用：短缓存、多源核验，与盘中现价查询完全隔离。"""
+    cfg = cfg if cfg is not None else load_data_config()
+    rt = cfg.get("realtime", {})
+    open_cfg = rt.get("open_execution", {})
+    token = cfg.get("tushare_token") or os.environ.get("TUSHARE_TOKEN")
+    priority = open_cfg.get("source_priority") or rt.get("source_priority")
+    return build_realtime_manager(
+        source_priority=normalize_realtime_priority(priority, tushare_token=token),
+        tushare_token=token,
+        enable_circuit_breaker=bool(rt.get("enable_circuit_breaker", True)),
+        circuit_fail_threshold=int(rt.get("circuit_fail_threshold", 3)),
+        circuit_cooldown_seconds=float(rt.get("circuit_cooldown_seconds", 120)),
+        supplement_missing_fields=True,
+        supplement_max_sources=max(
+            1,
+            int(open_cfg.get("supplement_max_sources", 5)),
+        ),
+        quote_cache_ttl_seconds=float(open_cfg.get("quote_cache_ttl_seconds", 0)),
+        source_cache_ttl_seconds=float(open_cfg.get("source_cache_ttl_seconds", 5)),
+        bypass_proxy=bypass_proxy_enabled(cfg),
+    )

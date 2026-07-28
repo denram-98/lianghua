@@ -31,22 +31,9 @@ data:
     supplement_max_sources: 1
     in_memory_cache_ttl_seconds: 300
 
-strategy:
-  name: multi_factor
-  n_holdings: 40
-  factor_weights:
-    mom: 0.4
-    low_vol: 0.4
-    value: 0.2
-  value_financial_weights:
-    roe: 0.30
-    net_margin: 0.25
-    roa: 0.15
-    profit_yoy: 0.15
-    revenue_yoy: 0.15
-  rebalance_mode: hold_review     # 日常：持有审查，仅卖掉队
-  rebalance_freq: monthly
-  hold_buffer: 10
+portfolio:
+  rebalance_mode: hold_review     # 日常：共享策略每日重算，持有审查仅卖掉队
+  hold_buffer: 40              # 持有前10；排名跌出前50才卖出
 
 backtest:
   initial_cash: 1.0

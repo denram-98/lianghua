@@ -46,3 +46,29 @@ def test_align_financials_pit_lag():
     assert out.loc[out["date"] == "2024-05-01", "roe"].iloc[0] == 20.0
     for col in FINANCIAL_COLUMNS:
         assert col in out.columns
+
+
+def test_align_financials_preserves_later_restatement_version():
+    prices = pd.DataFrame(
+        {
+            "date": pd.to_datetime(["2024-04-15", "2024-05-15"]),
+            "code": ["600519", "600519"],
+            "close": [10.0, 11.0],
+        }
+    )
+    fin = pd.DataFrame(
+        {
+            "code": ["600519", "600519"],
+            "ann_date": pd.to_datetime(["2024-04-10", "2024-05-10"]),
+            "end_date": pd.to_datetime(["2024-03-31", "2024-03-31"]),
+            "roe": [10.0, 20.0],
+        }
+    )
+
+    out = align_financials_to_daily(prices, fin, announcement_lag_days=1)
+
+    assert out.loc[out["date"] == "2024-04-15", "roe"].iloc[0] == 10.0
+    assert out.loc[out["date"] == "2024-05-15", "roe"].iloc[0] == 20.0
+    assert out.loc[
+        out["date"] == "2024-05-15", "financial_ann_date"
+    ].iloc[0] == pd.Timestamp("2024-05-10")

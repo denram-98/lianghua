@@ -14,7 +14,25 @@ data:
   cache_file: prices.parquet
   start: "2020-01-01"
   end: null
-  aggregate_intraday_to_daily: false
+  aggregate_intraday_to_daily: true
+  trim_incomplete_tail: true
+  min_cross_section_ratio: 0.90
+  coverage:
+    enabled: true
+    manifest_required: true
+    manifest_path: data/prices_baostock/prices.coverage.json
+    min_global_ratio: 0.98
+    min_session_ratio: 0.90
+    min_code_ratio: 0.90
+    require_source_lineage: true
+    max_gap_examples: 20
+  financial:
+    enabled: true
+    panel_path: data/financials/financial_snapshots.parquet
+    announcement_lag_days: 1
+    required: true
+    min_latest_coverage: 0.80
+    min_metrics_per_stock: 3
   metadata:
     provider: legacy
     use_st_periods: false
@@ -33,22 +51,14 @@ data:
     supplement_max_sources: 0
     in_memory_cache_ttl_seconds: 300
 
-strategy:
-  name: multi_factor
-  n_holdings: 40
-  factor_weights:
-    mom: 0.5
-    low_vol: 0.5
-    value: 0.0
-  value_financial_weights:
-    roe: 0.30
-    net_margin: 0.25
-    roa: 0.15
-    profit_yoy: 0.15
-    revenue_yoy: 0.15
-  rebalance_mode: full          # 回测用全量/月频调仓
-  rebalance_freq: monthly
-  hold_buffer: 10
+trust:
+  random_seed: 20260726
+  include_environment_packages: true
+
+
+portfolio:
+  rebalance_mode: hold_review   # 研究：逐日评分、持仓审查，并按实际成交状态反馈
+  hold_buffer: 40              # 持有前10；排名跌出前50才卖出
 
 backtest:
   initial_cash: 1.0
@@ -56,6 +66,51 @@ backtest:
 research:
   n_quantiles: 5
   forward_days: 5
+  alpha_bench:
+    fixed_oos_start: "2024-01-01"
+    fixed_oos_end: "2024-12-31"
+    train_years: 2
+    test_months: 6
+    step_months: 6
+    random_trials: 499
+    min_cross_section: 20
+    min_oos_days: 240
+    min_signal_label_ratio: 0.90
+    min_oos_ic_mean: 0.02
+    min_oos_ic_ir: 0.30
+    max_random_p_value: 0.05
+    min_walk_forward_folds: 3
+    min_positive_fold_ratio: 0.60
+    min_median_fold_ic: 0.00
+  decay_monitor:
+    observation_window_days: 60
+    min_baseline_days: 120
+    min_observation_windows: 2
+    min_window_coverage: 0.90
+    warn_mean_ratio: 0.75
+    decay_mean_ratio: 0.50
+    warn_ir_ratio: 0.75
+    decay_ir_ratio: 0.50
+    warn_positive_rate_drop: 0.10
+    decay_positive_rate_drop: 0.20
+    min_consecutive_decay_windows: 2
+    tolerance: 1.0e-10
+  factor_exposure:
+    min_cross_section: 20
+    min_pair_days: 120
+    min_pair_coverage: 0.90
+    max_abs_rank_correlation: 0.80
+    min_incremental_ic: 0.005
+    max_unknown_industry_ratio: 0.01
+  risk_xray:
+    min_return_days: 60
+    var_confidence: 0.95
+    concentration_top_n: 5
+    max_unknown_industry_weight: 0.01
+    market_shock: -0.10
+    industry_shock: -0.15
+    single_name_shock: -0.20
+    tolerance: 1.0e-8
 
 paper:
   min_weeks: 8

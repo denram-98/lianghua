@@ -1,6 +1,6 @@
 # 组合风控 — 映射 quant.risk.RiskLimits
 
-max_single_weight: 0.05
+max_single_weight: 0.10
 max_industry_weight: 0.25
-min_holdings: 20
+min_holdings: 10
 gross_leverage: 1.0

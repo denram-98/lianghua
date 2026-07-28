@@ -30,8 +30,9 @@ def run_daily_prep() -> int:
     validate_experiment_config(exp_cfg)
     validate_ops_config(load_ops_config())
     s_cfg = exp_cfg["strategy"]
+    p_cfg = exp_cfg.get("portfolio", {})
     n_hold = int(s_cfg.get("n_holdings", 40))
-    mode = str(s_cfg.get("rebalance_mode", "full")).lower()
+    mode = str(p_cfg.get("rebalance_mode", "full")).lower()
 
     print(f"[盘前] 开始: {datetime.now()} (rebalance_mode={mode})")
 
@@ -49,7 +50,18 @@ def run_daily_prep() -> int:
     skip_stale = bool(daily_cfg.get("skip_staleness_check", False))
 
     print("[2/4] 数据预检 ...")
-    errors = precheck_data(prices, skip_staleness=skip_stale)
+    financial_cfg = s_cfg.get("financial_factor", {})
+    errors = precheck_data(
+        prices,
+        skip_staleness=skip_stale,
+        require_financials=float(s_cfg.get("factor_weights", {}).get("value", 0)) > 0,
+        min_financial_coverage=float(
+            exp_cfg.get("data", {})
+            .get("financial", {})
+            .get("min_latest_coverage", 0.80)
+        ),
+        min_financial_metrics=int(financial_cfg.get("min_metrics_per_stock", 3)),
+    )
     if errors:
         print("!! 数据异常:")
         for e in errors:
@@ -62,21 +74,26 @@ def run_daily_prep() -> int:
 
     print("[4/4] 生成目标权重 ...")
     strat = make_strategy()
-    signals = generate_strategy_scores(strat, prices, strategy_cfg=s_cfg)
+    signals = generate_strategy_scores(strat, prices, portfolio_cfg=p_cfg)
+
+    ops = load_ops_config()
+    state_path = resolve_repo_path(
+        ops.get("paths", {}).get(
+            "paper_state", "final work/reports/paper/portfolio_state.json"
+        )
+    )
+    state = load_state(state_path)
+    previous_codes = set(state.holdings.keys())
 
     if mode == "hold_review":
-        ops = load_ops_config()
-        state_path = resolve_repo_path(
-            ops.get("paths", {}).get("paper_state", "final work/reports/paper/portfolio_state.json")
-        )
-        state = load_state(state_path)
         today_w = hold_review_weights_for_date(
             prices,
             signals,
             signal_date,
-            previous_codes=set(state.holdings.keys()),
+            previous_codes=previous_codes,
             n_holdings=n_hold,
-            hold_buffer=int(s_cfg.get("hold_buffer", 0)),
+            hold_buffer=int(p_cfg.get("hold_buffer", 0)),
+            factor_weights=s_cfg.get("factor_weights"),
         )
         if today_w.empty:
             print("    持有审查：无可交易标的 → 维持现有持仓")
@@ -88,7 +105,13 @@ def run_daily_prep() -> int:
                 f"决策日 {pd.Timestamp(decision_date).date()})"
             )
     else:
-        target_weights = build_target_weights(prices, signals, strategy_cfg=s_cfg)
+        target_weights = build_target_weights(
+            prices,
+            signals,
+            strategy_cfg=s_cfg,
+            portfolio_cfg=p_cfg,
+            previous_codes=previous_codes,
+        )
         last_date = target_weights["date"].max() if not target_weights.empty else None
         today_w = (
             target_weights[target_weights["date"] == last_date]

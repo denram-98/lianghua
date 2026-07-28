@@ -61,14 +61,17 @@ def validate_experiment_config(exp: dict) -> None:
     if not isinstance(exp, dict) or not isinstance(exp.get("strategy"), dict):
         raise RunSafetyError("experiment.strategy 缺失或类型错误")
     strategy = exp["strategy"]
+    portfolio = exp.get("portfolio")
+    if not isinstance(portfolio, dict):
+        raise RunSafetyError("experiment.portfolio 缺失或类型错误")
     try:
         n_holdings = int(strategy["n_holdings"])
     except (KeyError, TypeError, ValueError) as exc:
         raise RunSafetyError("strategy.n_holdings 必须为正整数") from exc
     if n_holdings <= 0:
         raise RunSafetyError("strategy.n_holdings 必须为正整数")
-    if str(strategy.get("rebalance_mode", "")).lower() not in {"full", "hold_review"}:
-        raise RunSafetyError("strategy.rebalance_mode 仅支持 full 或 hold_review")
+    if str(portfolio.get("rebalance_mode", "")).lower() not in {"full", "hold_review"}:
+        raise RunSafetyError("portfolio.rebalance_mode 仅支持 full 或 hold_review")
 
 
 def atomic_write_json(path: Path, payload: dict) -> None:

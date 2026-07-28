@@ -3,7 +3,8 @@ from __future__ import annotations
 
 import logging
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from datetime import time as datetime_time
 from typing import Optional, Sequence
 
 import pandas as pd
@@ -37,6 +38,8 @@ class RealtimeQuote:
     total_mv: Optional[float] = None
     circ_mv: Optional[float] = None
     asof: Optional[pd.Timestamp] = None
+    market: Optional[str] = None
+    is_suspended: Optional[bool] = None
 
     def has_basic_data(self) -> bool:
         return self.price is not None
@@ -62,7 +65,25 @@ class RealtimeQuote:
             "total_mv": self.total_mv,
             "circ_mv": self.circ_mv,
             "asof": self.asof,
+            "market": self.market,
+            "is_suspended": self.is_suspended,
         }
+
+
+@dataclass
+class OpenQuote:
+    """开盘成交专用报价；未验证的报价绝不携带可成交价格。"""
+
+    code: str
+    trade_date: str
+    open_price: Optional[float] = None
+    status: str = "data_error"
+    price_source: Optional[str] = None
+    price_asof: Optional[pd.Timestamp] = None
+    open_verified: bool = False
+    fallback_sources: list[str] = field(default_factory=list)
+    is_suspended: bool = False
+    message: str = ""
 
 
 class QuoteSource:
@@ -92,6 +113,34 @@ def _safe_int(v) -> Optional[int]:
         return i
     except Exception:
         return None
+
+
+def _market_for_code(code: str) -> str:
+    return "SH" if normalize_stock_code(code).startswith(("5", "6", "9")) else "SZ"
+
+
+def _provider_timestamp(date_value, time_value=None) -> Optional[pd.Timestamp]:
+    """只解析供应商明确返回的时间；不能用本机当前时间伪装行情时间。"""
+    if date_value is None or str(date_value).strip() in {"", "None", "nan"}:
+        return None
+    raw = str(date_value).strip()
+    if time_value is not None and str(time_value).strip() not in {"", "None", "nan"}:
+        raw = f"{raw} {str(time_value).strip()}"
+    try:
+        return pd.Timestamp(raw)
+    except Exception:
+        return None
+
+
+def _safe_suspended(value) -> Optional[bool]:
+    if value is None or str(value).strip() in {"", "None", "nan"}:
+        return None
+    text = str(value).strip().lower()
+    if text in {"1", "true", "yes", "是", "停牌", "suspended"}:
+        return True
+    if text in {"0", "false", "no", "否", "正常", "交易"}:
+        return False
+    return None
 
 
 class EfinanceQuoteSource(QuoteSource):
@@ -139,7 +188,12 @@ class EfinanceQuoteSource(QuoteSource):
             pe_ratio=_safe_float(r.get("市盈率", r.get("pe_ratio"))),
             total_mv=_safe_float(r.get("总市值", r.get("total_mv"))),
             circ_mv=_safe_float(r.get("流通市值", r.get("circ_mv"))),
-            asof=pd.Timestamp.now(),
+            asof=_provider_timestamp(
+                r.get("更新时间", r.get("日期", r.get("date"))),
+                r.get("时间", r.get("time")),
+            ),
+            market=_market_for_code(c),
+            is_suspended=_safe_suspended(r.get("停牌")),
         )
 
 
@@ -187,7 +241,12 @@ class AkshareEMQuoteSource(QuoteSource):
             pb_ratio=_safe_float(r.get("市净率")),
             total_mv=_safe_float(r.get("总市值")),
             circ_mv=_safe_float(r.get("流通市值")),
-            asof=pd.Timestamp.now(),
+            asof=_provider_timestamp(
+                r.get("更新时间", r.get("日期", r.get("date"))),
+                r.get("时间", r.get("time")),
+            ),
+            market=_market_for_code(c),
+            is_suspended=_safe_suspended(r.get("停牌")),
         )
 
 
@@ -233,7 +292,11 @@ class AkshareSinaQuoteSource(QuoteSource):
             low=_safe_float(fields[5]),
             volume=_safe_int(fields[8]),
             amount=_safe_float(fields[9]),
-            asof=pd.Timestamp.now(),
+            asof=_provider_timestamp(
+                fields[30] if len(fields) > 30 else None,
+                fields[31] if len(fields) > 31 else None,
+            ),
+            market=_market_for_code(c),
         )
 
 
@@ -257,6 +320,9 @@ class TencentQuoteSource(QuoteSource):
             return None
         fields = text[start + 1 : end].split("~")
         if len(fields) < 40:
+            return None
+        response_code = normalize_stock_code(fields[2]) if len(fields) > 2 else ""
+        if response_code != c:
             return None
         return RealtimeQuote(
             code=c,
@@ -282,7 +348,8 @@ class TencentQuoteSource(QuoteSource):
                 if len(fields) > 44 and _safe_float(fields[44]) is not None
                 else None
             ),
-            asof=pd.Timestamp.now(),
+            asof=_provider_timestamp(fields[30] if len(fields) > 30 else None),
+            market=_market_for_code(c),
         )
 
 
@@ -333,14 +400,28 @@ class TushareQuoteSource(QuoteSource):
                 low=_safe_float(r.get("low")),
                 volume=_safe_int(r.get("volume")),
                 amount=_safe_float(r.get("amount")),
-                asof=pd.Timestamp.now(),
+                asof=_provider_timestamp(r.get("date"), r.get("time")),
+                market=_market_for_code(c),
+                is_suspended=_safe_suspended(r.get("suspended")),
             )
         except Exception:
             return None
 
 
 class RealtimeFetcherManager:
-    _SUPPLEMENT_FIELDS = ["volume_ratio", "turnover_rate", "pe_ratio", "pb_ratio", "total_mv", "circ_mv", "amount"]
+    _SUPPLEMENT_FIELDS = [
+        "open_price",
+        "pre_close",
+        "high",
+        "low",
+        "volume_ratio",
+        "turnover_rate",
+        "pe_ratio",
+        "pb_ratio",
+        "total_mv",
+        "circ_mv",
+        "amount",
+    ]
 
     def __init__(
         self,
@@ -369,14 +450,24 @@ class RealtimeFetcherManager:
             else None
         )
 
-    def get_quote(self, code: str) -> Optional[RealtimeQuote]:
+    def get_quote(
+        self,
+        code: str,
+        *,
+        required_fields: set[str] | None = None,
+    ) -> Optional[RealtimeQuote]:
         c = normalize_stock_code(code)
         cached = self._cache_get(c)
-        if cached is not None:
+        if cached is not None and self._has_required_fields(cached, required_fields):
             return cached
-        return self._fetch_quote(c)
+        return self._fetch_quote(c, required_fields=required_fields)
 
-    def _fetch_quote(self, code: str) -> Optional[RealtimeQuote]:
+    def _fetch_quote(
+        self,
+        code: str,
+        *,
+        required_fields: set[str] | None = None,
+    ) -> Optional[RealtimeQuote]:
         primary: Optional[RealtimeQuote] = None
         supplement_count = 0
         for src in self.sources:
@@ -385,24 +476,37 @@ class RealtimeFetcherManager:
                 continue
             try:
                 q = src.get_quote(code)
-                if q is None or not q.has_basic_data():
+                usable = q is not None and (
+                    q.has_basic_data()
+                    or (
+                        bool(required_fields)
+                        and self._has_required_fields(q, required_fields)
+                    )
+                )
+                if not usable:
                     raise RuntimeError("empty")
                 if self._breaker:
                     self._breaker.record_success(src.name)
                 if primary is None:
                     primary = q
-                    if not self.supplement_missing_fields or not self._need_supplement(primary):
+                    if (
+                        not self.supplement_missing_fields
+                        and self._has_required_fields(primary, required_fields)
+                    ) or not self._need_supplement(primary, required_fields):
                         self._cache_set(code, primary)
                         return primary
                     continue
-                if self.supplement_missing_fields and supplement_count < self.supplement_max_sources:
+                must_continue = not self._has_required_fields(primary, required_fields)
+                if self.supplement_missing_fields and (
+                    supplement_count < self.supplement_max_sources or must_continue
+                ):
                     supplement_count += 1
                     merged = self._merge(primary, q)
                     if merged:
                         logger.info(
                             "[realtime/%s] %s 补齐字段: %s", src.name, code, ",".join(merged)
                         )
-                    if not self._need_supplement(primary):
+                    if not self._need_supplement(primary, required_fields):
                         break
             except Exception as e:
                 if self._breaker:
@@ -418,11 +522,16 @@ class RealtimeFetcherManager:
         logger.warning("[realtime] %s 所有源均未拿到现价", code)
         return None
 
-    def get_quotes(self, codes: Sequence[str]) -> list[RealtimeQuote]:
+    def get_quotes(
+        self,
+        codes: Sequence[str],
+        *,
+        required_fields: set[str] | None = None,
+    ) -> list[RealtimeQuote]:
         out: list[RealtimeQuote] = []
         with domestic_network_session(enabled=self.bypass_proxy):
             for code in codes:
-                q = self.get_quote(code)
+                q = self.get_quote(code, required_fields=required_fields)
                 if q is not None:
                     out.append(q)
         return out
@@ -444,9 +553,27 @@ class RealtimeFetcherManager:
             return
         self._cache[code] = (time.time(), RealtimeQuote(**quote.to_dict()))
 
-    def _need_supplement(self, q: RealtimeQuote) -> bool:
-        for f in self._SUPPLEMENT_FIELDS:
-            if getattr(q, f) is None:
+    @staticmethod
+    def _field_present(q: RealtimeQuote, field_name: str) -> bool:
+        value = getattr(q, field_name, None)
+        if field_name in {"open_price", "pre_close", "high", "low", "price"}:
+            return value is not None and not pd.isna(value) and float(value) > 0
+        return value is not None
+
+    def _has_required_fields(
+        self,
+        q: RealtimeQuote,
+        required_fields: set[str] | None,
+    ) -> bool:
+        return all(self._field_present(q, f) for f in (required_fields or set()))
+
+    def _need_supplement(
+        self,
+        q: RealtimeQuote,
+        required_fields: set[str] | None = None,
+    ) -> bool:
+        for f in set(self._SUPPLEMENT_FIELDS) | set(required_fields or set()):
+            if not self._field_present(q, f):
                 return True
         return False
 
@@ -457,6 +584,117 @@ class RealtimeFetcherManager:
                 setattr(primary, f, getattr(secondary, f))
                 merged.append(f)
         return merged
+
+    def get_open_quotes(
+        self,
+        codes: Sequence[str],
+        trade_date: str | pd.Timestamp,
+        *,
+        earliest_time: str = "09:30:00",
+        min_confirmations: int = 1,
+        absolute_tolerance: float = 0.01,
+        relative_tolerance: float = 0.001,
+    ) -> list[OpenQuote]:
+        """获取可审计今开报价；绕过普通缓存，且绝不以现价替代今开。"""
+        trade_day = pd.Timestamp(trade_date).normalize()
+        earliest = datetime_time.fromisoformat(earliest_time)
+        out: list[OpenQuote] = []
+        with domestic_network_session(enabled=self.bypass_proxy):
+            for raw_code in codes:
+                code = normalize_stock_code(raw_code)
+                candidates: list[RealtimeQuote] = []
+                suspended_sources: list[str] = []
+                rejected: list[str] = []
+                for src in self.sources:
+                    if self._breaker and not self._breaker.is_available(src.name):
+                        rejected.append(f"{src.name}:circuit_open")
+                        continue
+                    fetched = False
+                    try:
+                        q = src.get_quote(code)
+                        if q is None:
+                            raise RuntimeError("empty")
+                        fetched = True
+                        if normalize_stock_code(q.code) != code:
+                            raise RuntimeError("code_mismatch")
+                        if q.market and q.market.upper() != _market_for_code(code):
+                            raise RuntimeError("market_mismatch")
+                        if q.is_suspended is True:
+                            suspended_sources.append(src.name)
+                            if self._breaker:
+                                self._breaker.record_success(src.name)
+                            continue
+                        if q.asof is None:
+                            raise RuntimeError("provider_timestamp_missing")
+                        asof = pd.Timestamp(q.asof)
+                        if asof.normalize() != trade_day:
+                            raise RuntimeError(f"stale:{asof}")
+                        if asof.time() < earliest:
+                            raise RuntimeError(f"too_early:{asof}")
+                        if q.open_price is None or pd.isna(q.open_price) or q.open_price <= 0:
+                            raise RuntimeError("open_missing")
+                        candidates.append(q)
+                        if self._breaker:
+                            self._breaker.record_success(src.name)
+                    except Exception as exc:
+                        rejected.append(f"{src.name}:{exc}")
+                        # 熔断器只统计连接/空响应故障；旧缓存、开盘价尚未
+                        # 更新等数据状态必须允许下一轮重试恢复。
+                        if self._breaker and not fetched:
+                            self._breaker.record_failure(src.name)
+
+                if not candidates:
+                    # 任一可信来源明确标记停牌即可归类为停牌；其他源缺数不应
+                    # 把明确停牌误报为系统故障。
+                    suspended = bool(suspended_sources)
+                    out.append(
+                        OpenQuote(
+                            code=code,
+                            trade_date=trade_day.strftime("%Y-%m-%d"),
+                            status="suspended" if suspended else "data_error",
+                            is_suspended=suspended,
+                            fallback_sources=suspended_sources,
+                            message=";".join(rejected) or "explicitly_suspended",
+                        )
+                    )
+                    continue
+
+                prices = [float(q.open_price) for q in candidates]
+                reference = prices[0]
+                tolerance = max(
+                    float(absolute_tolerance),
+                    abs(reference) * float(relative_tolerance),
+                )
+                if max(prices) - min(prices) > tolerance:
+                    out.append(
+                        OpenQuote(
+                            code=code,
+                            trade_date=trade_day.strftime("%Y-%m-%d"),
+                            status="source_conflict",
+                            fallback_sources=[q.source for q in candidates],
+                            message=",".join(
+                                f"{q.source}={q.open_price}" for q in candidates
+                            ),
+                        )
+                    )
+                    continue
+
+                primary = candidates[0]
+                confirmed = len(candidates) >= max(1, int(min_confirmations))
+                out.append(
+                    OpenQuote(
+                        code=code,
+                        trade_date=trade_day.strftime("%Y-%m-%d"),
+                        open_price=reference if confirmed else None,
+                        status="verified" if confirmed else "insufficient_confirmation",
+                        price_source=primary.source,
+                        price_asof=pd.Timestamp(primary.asof),
+                        open_verified=confirmed,
+                        fallback_sources=[q.source for q in candidates[1:]],
+                        message=";".join(rejected),
+                    )
+                )
+        return out
 
 
 def build_realtime_manager(

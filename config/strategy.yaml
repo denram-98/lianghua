@@ -1,0 +1,21 @@
+# Strategy Specification：研究与日常运维唯一共享的选股定义。
+name: multi_factor
+n_holdings: 10
+rebalance_freq: monthly
+
+factor_weights:
+  mom: 0.40
+  low_vol: 0.40
+  value: 0.20
+
+value_financial_weights:
+  roe: 0.30
+  net_margin: 0.25
+  roa: 0.15
+  profit_yoy: 0.15
+  revenue_yoy: 0.15
+
+financial_factor:
+  fallback_to_proxy: false
+  min_metrics_per_stock: 3
+  require_complete_factor: true

@@ -29,6 +29,15 @@ $env:TUSHARE_TOKEN="你的token"     # PowerShell
 
 **注意**：免费账户约 80 次/分钟、每日请求有限；拉取大量股票时请控制 `max_stocks`。
 
+财务指标有独立的多源 Adapter：优先 Tushare；未配置 Token 时自动使用 AkShare/东方财富。运行：
+
+```bash
+python scripts/enrich_financials.py --force
+python scripts/check_cache_health.py
+```
+
+第一条命令会刷新 research/ops 股票并集，将不可变公告版本保存到 `data/financials/financial_snapshots.parquet`，再按公告/修订日期 + 1 日做 PIT 对齐；第二条命令检查最新截面覆盖率和血缘列。
+
 ## 2. 拉取并缓存（推荐）
 
 ```bash

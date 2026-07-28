@@ -40,7 +40,14 @@ def prices_through_signal_day(
 
 
 
-def precheck_data(prices: pd.DataFrame, *, skip_staleness: bool = False) -> list[str]:
+def precheck_data(
+    prices: pd.DataFrame,
+    *,
+    skip_staleness: bool = False,
+    require_financials: bool = False,
+    min_financial_coverage: float = 0.80,
+    min_financial_metrics: int = 3,
+) -> list[str]:
 
     errors: list[str] = []
 
@@ -102,6 +109,18 @@ def precheck_data(prices: pd.DataFrame, *, skip_staleness: bool = False) -> list
         worst = miss_by_col.idxmax()
         errors.append(
             f"必填字段缺失率超过 5% ({worst}={miss_rate:.2%})"
+        )
+
+    if require_financials:
+        from quant.data.financials import validate_financial_coverage
+
+        errors.extend(
+            validate_financial_coverage(
+                prices,
+                min_latest_coverage=min_financial_coverage,
+                min_metrics_per_stock=min_financial_metrics,
+                require_lineage=True,
+            )
         )
 
     return errors
