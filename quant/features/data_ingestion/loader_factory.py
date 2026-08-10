@@ -50,6 +50,7 @@ def build_real_data_loader(
     ensure_akshare_backup: bool = True,
     bar_frequency: str = "d",
     checkpoint_per_symbol: bool = False,
+    checkpoint_interval_symbols: int = 1,
     coverage_manifest_enabled: bool = False,
     coverage_manifest_file: Path | None = None,
 ) -> RealDataLoader:
@@ -96,6 +97,7 @@ def build_real_data_loader(
         bypass_proxy_for_domestic=bypass_proxy_for_domestic,
         bar_frequency=bar_frequency,
         checkpoint_per_symbol=checkpoint_per_symbol,
+        checkpoint_interval_symbols=checkpoint_interval_symbols,
         coverage_manifest_enabled=coverage_manifest_enabled,
         coverage_manifest_file=coverage_manifest_file,
     )
@@ -178,6 +180,9 @@ def build_real_data_loader_from_data_cfg(
         bypass_proxy_for_domestic=bypass_proxy_enabled(cfg),
         bar_frequency=bar_freq,
         checkpoint_per_symbol=bool(fcfg.get("checkpoint_per_symbol", checkpoint_default)),
+        checkpoint_interval_symbols=int(
+            fcfg.get("checkpoint_interval_symbols", 1)
+        ),
         coverage_manifest_enabled=bool(coverage.get("write_manifest", False)),
         coverage_manifest_file=(
             resolve_repo_path(str(coverage["manifest_path"]))
@@ -242,6 +247,12 @@ def build_real_data_loader_from_experiment(
         tushare_akshare_fallback=bool(m.get("akshare_fallback", True)),
         ensure_akshare_backup=bool(d.get("ensure_akshare_backup", True)),
         bar_frequency=str(fcfg.get("bar_frequency", "d")),
+        checkpoint_per_symbol=bool(
+            fcfg.get("checkpoint_per_symbol", False)
+        ),
+        checkpoint_interval_symbols=int(
+            fcfg.get("checkpoint_interval_symbols", 1)
+        ),
         coverage_manifest_enabled=bool(coverage.get("write_manifest", False)),
         coverage_manifest_file=(
             resolve_repo_path(str(coverage["manifest_path"]))

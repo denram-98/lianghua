@@ -60,6 +60,9 @@ def _is_retryable_error(message: str) -> bool:
         "timeout",
         "接收数据异常",
         "remote",
+        "未登录",
+        "登录",
+        "login",
     )
     return any(k in msg for k in keys)
 
@@ -117,29 +120,43 @@ class BaostockSource(DailySource):
         last_err = ""
         for attempt in range(_MAX_QUERY_RETRIES):
             _ensure_login()
+            rows: list[list[str]] = []
+            result_fields: list[str] = []
+            query_error = ""
             with _LOGIN_LOCK:
-                rs = bs.query_history_k_data_plus(
-                    bs_code,
-                    fields,
-                    start_date=start_s,
-                    end_date=end_s,
-                    frequency=self.frequency,
-                    adjustflag="2",
-                )
-                if rs.error_code != "0":
-                    last_err = rs.error_msg or rs.error_code
-                    if _is_retryable_error(last_err) and attempt < _MAX_QUERY_RETRIES - 1:
-                        _reset_login()
-                        time.sleep(1.5 * (attempt + 1))
-                        continue
-                    raise DataFetchError(f"BaoStock query 失败: {last_err}")
+                try:
+                    rs = bs.query_history_k_data_plus(
+                        bs_code,
+                        fields,
+                        start_date=start_s,
+                        end_date=end_s,
+                        frequency=self.frequency,
+                        adjustflag="2",
+                    )
+                    if rs.error_code != "0":
+                        query_error = rs.error_msg or rs.error_code
+                    else:
+                        result_fields = list(rs.fields)
+                        while rs.next():
+                            rows.append(rs.get_row_data())
+                        if rs.error_code != "0":
+                            query_error = rs.error_msg or rs.error_code
+                except Exception as exc:
+                    query_error = str(exc) or type(exc).__name__
 
-                rows: list[list[str]] = []
-                while rs.error_code == "0" and rs.next():
-                    rows.append(rs.get_row_data())
+            if query_error:
+                last_err = query_error
+                if (
+                    _is_retryable_error(last_err)
+                    and attempt < _MAX_QUERY_RETRIES - 1
+                ):
+                    _reset_login()
+                    time.sleep(1.5 * (attempt + 1))
+                    continue
+                raise DataFetchError(f"BaoStock query 失败: {last_err}")
 
             if rows:
-                return pd.DataFrame(rows, columns=rs.fields)
+                return pd.DataFrame(rows, columns=result_fields)
 
             last_err = "BaoStock 返回空"
             if attempt < _MAX_QUERY_RETRIES - 1:
@@ -165,15 +182,53 @@ class BaostockSource(DailySource):
             out["date"] = _parse_bar_datetime(out["date"], out["time"])
         else:
             out["date"] = pd.to_datetime(out["date"], errors="coerce")
+        if not self.is_intraday:
+            suspended = (
+                out.get("tradestatus", pd.Series("1", index=out.index))
+                .fillna("")
+                .astype(str)
+                .str.strip()
+                .eq("0")
+            )
+            is_st = (
+                out.get("isST", pd.Series("0", index=out.index))
+                .fillna("0")
+                .astype(str)
+                .str.strip()
+                .eq("1")
+            )
+        else:
+            suspended = pd.Series(False, index=out.index)
+            is_st = pd.Series(False, index=out.index)
         for col in ("open", "high", "low", "close", "volume", "amount"):
             if col in out.columns:
                 out[col] = pd.to_numeric(out[col], errors="coerce")
+        if not self.is_intraday:
+            preclose = pd.to_numeric(
+                out.get("preclose", pd.Series(pd.NA, index=out.index)),
+                errors="coerce",
+            )
+            valid_reference = preclose.where(preclose > 0)
+            for col in ("open", "high", "low", "close"):
+                if col in out.columns:
+                    invalid = suspended & (
+                        out[col].isna() | out[col].le(0)
+                    )
+                    out.loc[invalid, col] = valid_reference.loc[invalid]
+            for col in ("volume", "amount"):
+                if col in out.columns:
+                    out.loc[suspended & out[col].isna(), col] = 0.0
+            out["is_suspended"] = suspended.astype(bool)
+            out["is_st"] = is_st.astype(bool)
         if "amount" not in out.columns and {"volume", "close"}.issubset(out.columns):
             out["amount"] = out["volume"] * out["close"]
         out["code"] = normalize_stock_code(code)
         out = out.dropna(subset=["date", "close"])
         out = out[out["close"] > 0]
-        cols = ["date", "code", "open", "high", "low", "close", "volume", "amount"]
+        cols = [
+            "date", "code", "open", "high", "low", "close", "volume",
+            "amount", "is_suspended", "is_st",
+        ]
         return out[[c for c in cols if c in out.columns]].reset_index(drop=True)
 
 

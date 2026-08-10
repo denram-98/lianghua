@@ -30,6 +30,7 @@ class CSVLoader(DataLoader):
     """从本地目录加载 long-form 行情数据。"""
 
     data_dir: str | Path
+    filename: str = "prices.parquet"
 
     def load_prices(
         self,
@@ -38,14 +39,19 @@ class CSVLoader(DataLoader):
         universe: Optional[Iterable[str]] = None,
     ) -> pd.DataFrame:
         data_dir = Path(self.data_dir)
-        parquet = data_dir / "prices.parquet"
-        csv = data_dir / "prices.csv"
+        configured = Path(str(self.filename))
+        if configured.name != str(self.filename):
+            raise ValueError("CSVLoader filename 必须是安全文件名")
+        parquet = data_dir / configured
+        csv = data_dir / configured.with_suffix(".csv")
         if parquet.exists():
             df = pd.read_parquet(parquet)
         elif csv.exists():
             df = pd.read_csv(csv, parse_dates=["date"])
         else:
-            raise FileNotFoundError(f"No prices.parquet/csv under {data_dir}")
+            raise FileNotFoundError(
+                f"No {parquet.name}/{csv.name} under {data_dir}"
+            )
 
         missing = set(REQUIRED_COLUMNS) - set(df.columns)
         if missing:

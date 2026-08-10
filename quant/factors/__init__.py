@@ -15,6 +15,22 @@ from .zoo import (
     file_sha256,
     policy_sha256,
 )
+from .external import (
+    CANDIDATE_LIFECYCLE_STATES,
+    CandidateFactor,
+    CandidateScreenPolicy,
+    CandidateScreenResult,
+    CandidateSource,
+    ExternalFactorCatalog,
+    build_external_candidate_zoo,
+    build_import_draft,
+    discover_vibe_trading,
+    load_external_factor_catalog,
+    screen_external_candidates,
+    validate_external_candidates,
+    write_external_candidate_validation,
+    write_discovery,
+)
 
 __all__ = [
     "Factor",
@@ -34,4 +50,18 @@ __all__ = [
     "build_default_alpha_zoo",
     "file_sha256",
     "policy_sha256",
+    "CANDIDATE_LIFECYCLE_STATES",
+    "CandidateFactor",
+    "CandidateScreenPolicy",
+    "CandidateScreenResult",
+    "CandidateSource",
+    "ExternalFactorCatalog",
+    "build_external_candidate_zoo",
+    "build_import_draft",
+    "discover_vibe_trading",
+    "load_external_factor_catalog",
+    "screen_external_candidates",
+    "validate_external_candidates",
+    "write_external_candidate_validation",
+    "write_discovery",
 ]

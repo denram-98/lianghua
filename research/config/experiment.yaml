@@ -3,7 +3,7 @@
 
 data:
   loader: csv
-  csv_dir: data/prices_baostock    # BaoStock 5 分钟缓存（读入时聚合为日线）
+  csv_dir: data/prices_baostock    # BaoStock 日线 PIT 可信缓存
   universe: csi500
   codes: []
   sources: [baostock]
@@ -11,7 +11,7 @@ data:
   tushare_token: null
   max_stocks: null
   cache_dir: data/prices_baostock
-  cache_file: prices.parquet
+  cache_file: prices_pit.parquet
   start: "2020-01-01"
   end: null
   aggregate_intraday_to_daily: true
@@ -20,11 +20,18 @@ data:
   coverage:
     enabled: true
     manifest_required: true
-    manifest_path: data/prices_baostock/prices.coverage.json
-    min_global_ratio: 0.98
-    min_session_ratio: 0.90
-    min_code_ratio: 0.90
+    manifest_path: data/prices_baostock/prices_pit.coverage.json
+    min_global_ratio: 1.0
+    min_session_ratio: 1.0
+    min_code_ratio: 1.0
     require_source_lineage: true
+    require_cache_binding: true
+    require_point_in_time_membership: true
+    membership:
+      required: true
+      provider: baostock
+      panel_path: data/prices_baostock/csi500_membership.parquet
+      receipt_path: data/prices_baostock/csi500_membership.receipt.json
     max_gap_examples: 20
   financial:
     enabled: true
@@ -41,7 +48,7 @@ data:
     akshare_fallback: false
 
   fetcher:
-    bar_frequency: "5"
+    bar_frequency: "d"
     incremental_update: false
     incremental_through_signal_day: false
     enable_circuit_breaker: true
@@ -95,6 +102,13 @@ research:
     decay_positive_rate_drop: 0.20
     min_consecutive_decay_windows: 2
     tolerance: 1.0e-10
+  portfolio_drift:
+    max_target_to_executable_l1: 0.10
+    max_executable_to_actual_l1: 0.10
+    max_total_l1: 0.10
+    max_name_abs_drift: 0.05
+    max_unexplained_residual: 1.0e-8
+    tolerance: 1.0e-8
   factor_exposure:
     min_cross_section: 20
     min_pair_days: 120

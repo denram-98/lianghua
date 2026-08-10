@@ -231,6 +231,12 @@ def apply_daily_rebalance_detailed(
     tw["date"] = pd.to_datetime(tw["date"])
     decision_date = tw["date"].max()
     decision_key = decision_date.strftime("%Y-%m-%d")
+    snapshot_signal_date = (
+        pd.to_datetime(tw["signal_date"])[tw["date"] == decision_date].max()
+        if "signal_date" in tw.columns
+        else decision_date
+    )
+    snapshot_signal_key = pd.Timestamp(snapshot_signal_date).strftime("%Y-%m-%d")
     if state.last_signal_date == decision_key:
         latest = prices["date"].max()
         state = mark_to_market(state, prices, latest)
@@ -477,7 +483,7 @@ def apply_daily_rebalance_detailed(
                     and "fallback_sources" in exec_indexed.columns
                     else ""
                 ),
-                "signal_date": decision_key,
+                "signal_date": snapshot_signal_key,
                 "execute_date": execute_date.strftime("%Y-%m-%d"),
             }
         )
@@ -559,7 +565,7 @@ def apply_daily_rebalance_detailed(
             continue
         snapshot_rows.append(
             {
-                "signal_date": decision_key,
+                "signal_date": snapshot_signal_key,
                 "execute_date": execute_date.strftime("%Y-%m-%d"),
                 "code": code,
                 "risk_approved_weight": risk_weight,

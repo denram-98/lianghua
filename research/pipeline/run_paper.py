@@ -36,8 +36,11 @@ def main(*, run_card) -> None:
     )
     from quant.research import (
         DecayMonitorPolicy,
+        PortfolioDriftPolicy,
         RiskXRayPolicy,
+        StatefulPortfolioDriftEvidence,
         StrategyDecayEvidence,
+        analyze_portfolio_drift,
         analyze_risk_xray,
         build_rebalance_notes,
         monitor_decay,
@@ -51,9 +54,15 @@ def main(*, run_card) -> None:
     research_cfg = exp.get("research", {})
     bench_cfg = research_cfg.get("alpha_bench")
     decay_cfg = research_cfg.get("decay_monitor")
-    if not isinstance(bench_cfg, dict) or not isinstance(decay_cfg, dict):
+    drift_cfg = research_cfg.get("portfolio_drift")
+    if (
+        not isinstance(bench_cfg, dict)
+        or not isinstance(decay_cfg, dict)
+        or not isinstance(drift_cfg, dict)
+    ):
         raise RuntimeError(
-            "正式仿真必须配置 research.alpha_bench 和 research.decay_monitor"
+            "正式仿真必须配置 research.alpha_bench、"
+            "research.decay_monitor 和 research.portfolio_drift"
         )
     decay_policy = DecayMonitorPolicy(
         baseline_start=bench_cfg["fixed_oos_start"],
@@ -90,6 +99,9 @@ def main(*, run_card) -> None:
         replay_ledger = stateful_replay.ledger
         replay_trades = result.trades
         target_weights = stateful_replay.target_weights
+        drift_actual_weights = result.weights
+        drift_execution_snapshots = stateful_replay.execution_snapshots
+        drift_adapter_name = "stateful_hold_review"
     else:
         target_weights = build_target_weights(
             prices, signals, strategy_cfg=s_cfg, portfolio_cfg=p_cfg
@@ -107,6 +119,9 @@ def main(*, run_card) -> None:
         )
         replay_ledger = replay.ledger
         replay_trades = replay.trades
+        drift_actual_weights = replay.weights
+        drift_execution_snapshots = replay.execution_snapshots
+        drift_adapter_name = "full_paper_replay"
 
     summary = performance_summary(result.daily_returns, name=name)
     max_conservation_error = (
@@ -190,6 +205,20 @@ def main(*, run_card) -> None:
         validity_issues=alpha_bench_validity_issues(exp, prices),
     )
     decay_artifacts = decay_result.write(snap)
+    drift_result = analyze_portfolio_drift(
+        StatefulPortfolioDriftEvidence(
+            target_weights=target_weights,
+            execution_snapshots=drift_execution_snapshots,
+            actual_close_weights=drift_actual_weights,
+            ledger=replay_ledger,
+            trades=replay_trades,
+            adapter_name=drift_adapter_name,
+        ),
+        policy=PortfolioDriftPolicy(**drift_cfg),
+        run_id=run_card.run_id,
+        validity_issues=alpha_bench_validity_issues(exp, prices),
+    )
+    drift_artifacts = drift_result.write(snap)
     artifacts = [
         journal,
         snap / "nav.csv",
@@ -201,10 +230,12 @@ def main(*, run_card) -> None:
     artifacts.extend(notes_artifacts)
     artifacts.extend(risk_artifacts)
     artifacts.extend(decay_artifacts)
+    artifacts.extend(drift_artifacts)
     run_card.record_artifacts(*artifacts)
     notes_result.require_valid()
     risk_result.require_acceptable()
     decay_result.require_valid()
+    drift_result.require_acceptable()
 
     min_weeks = int(exp.get("paper", {}).get("min_weeks", 8))
     n_runs = len(pd.read_csv(journal)) if journal.exists() else 1

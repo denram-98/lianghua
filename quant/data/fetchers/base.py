@@ -16,6 +16,7 @@ from quant.data.proxy_policy import domestic_network_session
 logger = logging.getLogger(__name__)
 
 REQUIRED_DAILY_COLUMNS = ["date", "code", "open", "high", "low", "close", "volume", "amount"]
+SOURCE_STATUS_COLUMNS = ["is_suspended", "is_st"]
 SUPPLEMENT_COLUMNS = ["open", "high", "low", "close", "volume", "amount"]
 
 
@@ -125,6 +126,11 @@ class MultiSourceFetcher:
                 if normalized.empty:
                     raise DataFetchError("empty")
                 normalized["price_source"] = src.name
+                normalized["status_source"] = (
+                    src.name
+                    if set(SOURCE_STATUS_COLUMNS).issubset(normalized.columns)
+                    else ""
+                )
                 normalized["fallback_sources"] = ""
 
                 if self._breaker:
@@ -210,7 +216,11 @@ class MultiSourceFetcher:
                 out[col] = pd.to_numeric(out[col], errors="coerce")
         if "amount" not in out.columns and {"volume", "close"}.issubset(out.columns):
             out["amount"] = out["volume"] * out["close"]
-        existing = [c for c in REQUIRED_DAILY_COLUMNS if c in out.columns]
+        existing = [
+            c
+            for c in [*REQUIRED_DAILY_COLUMNS, *SOURCE_STATUS_COLUMNS]
+            if c in out.columns
+        ]
         out = out[existing]
         return out.dropna(subset=[c for c in ("date", "code", "close") if c in out.columns]).reset_index(drop=True)
 
@@ -260,6 +270,15 @@ class MultiSourceFetcher:
                 after = int(merged[col].isna().sum())
                 if after < before:
                     merged_fields.append(col)
+        for col in SOURCE_STATUS_COLUMNS:
+            fb_col = f"{col}_fb"
+            if col not in merged.columns and fb_col in merged.columns:
+                merged[col] = merged[fb_col]
+            elif col in merged.columns and fb_col in merged.columns:
+                merged[col] = merged[col].where(
+                    merged[col].notna(),
+                    merged[fb_col],
+                )
         if "price_source_fb" in merged.columns:
             merged["price_source"] = merged["price_source"].fillna(
                 merged["price_source_fb"]
@@ -273,6 +292,21 @@ class MultiSourceFetcher:
                     existing[add_fallback], fallback_name[add_fallback]
                 )
             ]
+        if "status_source_fb" in merged.columns:
+            if "status_source" not in merged.columns:
+                merged["status_source"] = ""
+            status_source = (
+                merged["status_source"].fillna("").astype(str).str.strip()
+            )
+            fallback_status_source = (
+                merged["status_source_fb"].fillna("").astype(str).str.strip()
+            )
+            use_fallback_status = (
+                status_source.eq("") & fallback_status_source.ne("")
+            )
+            merged.loc[use_fallback_status, "status_source"] = (
+                fallback_status_source[use_fallback_status]
+            )
         keep = [
             c
             for c in merged.columns

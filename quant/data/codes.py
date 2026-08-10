@@ -14,6 +14,8 @@ def normalize_stock_code(stock_code: str) -> str:
 
     if "." in code:
         base, suffix = code.rsplit(".", 1)
+        if base.upper() in ("SH", "SZ", "BJ") and suffix.isdigit():
+            return suffix.zfill(6)
         if suffix.upper() in ("SH", "SZ", "SS", "BJ") and base.isdigit():
             return base.zfill(6)
 

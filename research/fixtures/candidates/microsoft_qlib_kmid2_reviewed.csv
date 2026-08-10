@@ -1,0 +1,5 @@
+date,code,open,high,low,close,candidate_pit_member,expected_value
+2025-01-02,A,10,11,7,9,true,-1.0
+2025-01-02,B,10,11,9,10,true,0.0
+2025-01-02,C,10,13,9,11,true,1.0
+2025-01-02,OUT,10,100,1,99,false,

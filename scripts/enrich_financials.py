@@ -81,7 +81,7 @@ def main() -> None:
     }
     codes = requested_codes or set(df["code"].astype(str).unique())
     if not requested_codes and not args.ops_only:
-        research_cache = get_repo_root() / "data/prices_baostock/prices.parquet"
+        research_cache = get_repo_root() / "data/prices_baostock/prices_pit.parquet"
         if research_cache.exists():
             import pyarrow.parquet as pq
             import pyarrow.compute as pc

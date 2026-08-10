@@ -102,7 +102,7 @@ def aggregate_intraday_to_daily(prices: pd.DataFrame) -> pd.DataFrame:
             spec[col] = (col, "last")
     if "is_suspended" in frame.columns:
         spec["is_suspended"] = ("is_suspended", "max")
-    for col in ("price_source", "fallback_sources"):
+    for col in ("price_source", "status_source", "fallback_sources"):
         if col in frame.columns:
             spec[col] = (col, _join_lineage)
 

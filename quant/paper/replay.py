@@ -7,7 +7,10 @@ import pandas as pd
 
 from quant.backtest import BacktestResult, CostModel
 
-from .portfolio import PortfolioState, apply_daily_rebalance
+from .portfolio import (
+    PortfolioState,
+    apply_daily_rebalance_detailed,
+)
 
 
 @dataclass
@@ -15,6 +18,8 @@ class PaperReplayResult:
     state: PortfolioState
     ledger: pd.DataFrame
     trades: pd.DataFrame
+    weights: pd.DataFrame
+    execution_snapshots: pd.DataFrame
 
 
 @dataclass
@@ -25,6 +30,7 @@ class HoldReviewReplayResult:
     state: PortfolioState
     ledger: pd.DataFrame
     target_weights: pd.DataFrame
+    execution_snapshots: pd.DataFrame
 
 
 def replay_hold_review_strategy(
@@ -85,6 +91,7 @@ def replay_hold_review_strategy(
             state=state,
             ledger=pd.DataFrame(),
             target_weights=pd.DataFrame(),
+            execution_snapshots=pd.DataFrame(),
         )
 
     days = {
@@ -93,6 +100,7 @@ def replay_hold_review_strategy(
     }
     ledger_rows: list[dict] = []
     trade_frames: list[pd.DataFrame] = []
+    snapshot_frames: list[pd.DataFrame] = []
     target_frames: list[pd.DataFrame] = []
     weight_rows: list[dict] = []
     turnover_by_date = pd.Series(0.0, index=dates, dtype=float)
@@ -157,12 +165,15 @@ def replay_hold_review_strategy(
                     [previous_valuation_day, valuation_day],
                     ignore_index=True,
                 )
-                state, trades = apply_daily_rebalance(
+                execution = apply_daily_rebalance_detailed(
                     state,
                     price_window,
                     execution_target,
                     cost_model,
                 )
+                state, trades = execution.state, execution.trades
+                if not execution.execution_snapshots.empty:
+                    snapshot_frames.append(execution.execution_snapshots)
                 if not trades.empty:
                     trades["signal_date"] = previous_date.strftime("%Y-%m-%d")
                     day_cost_amount = float(trades["cost"].sum())
@@ -274,6 +285,11 @@ def replay_hold_review_strategy(
         state=state,
         ledger=ledger,
         target_weights=targets,
+        execution_snapshots=(
+            pd.concat(snapshot_frames, ignore_index=True)
+            if snapshot_frames
+            else pd.DataFrame()
+        ),
     )
 
 def replay_paper_portfolio(
@@ -299,7 +315,13 @@ def replay_paper_portfolio(
             cash=initial_cash,
             initial_nav=initial_cash,
         )
-        return PaperReplayResult(state, pd.DataFrame(), pd.DataFrame())
+        return PaperReplayResult(
+            state,
+            pd.DataFrame(),
+            pd.DataFrame(),
+            pd.DataFrame(),
+            pd.DataFrame(),
+        )
 
     tw = target_weights.copy()
     tw["date"] = pd.to_datetime(tw["date"]).dt.normalize()
@@ -320,6 +342,8 @@ def replay_paper_portfolio(
     )
     ledger_rows: list[dict] = []
     trade_frames: list[pd.DataFrame] = []
+    snapshot_frames: list[pd.DataFrame] = []
+    weight_rows: list[dict] = []
     previous_date: pd.Timestamp | None = None
     last_close: dict[str, float] = {}
 
@@ -355,6 +379,7 @@ def replay_paper_portfolio(
         if dt in execution_schedule:
             signal_date, weights = execution_schedule[dt]
             execution_weights = weights.copy()
+            execution_weights["signal_date"] = signal_date
             execution_weights["date"] = dt
             price_window = valuation_day
             if previous_date is not None:
@@ -362,12 +387,15 @@ def replay_paper_portfolio(
                     [days[previous_date], valuation_day],
                     ignore_index=True,
                 )
-            state, trades = apply_daily_rebalance(
+            execution = apply_daily_rebalance_detailed(
                 state,
                 price_window,
                 execution_weights,
                 cost_model,
             )
+            state, trades = execution.state, execution.trades
+            if not execution.execution_snapshots.empty:
+                snapshot_frames.append(execution.execution_snapshots)
             if not trades.empty:
                 trades["signal_date"] = signal_date.strftime("%Y-%m-%d")
                 day_cost = float(trades["cost"].sum())
@@ -391,6 +419,15 @@ def replay_paper_portfolio(
             raise ValueError(
                 f"{dt:%Y-%m-%d} 收盘资金不守恒: error={conservation_error:.12f}"
             )
+        for code, shares in state.holdings.items():
+            value = float(shares) * float(close_px[code])
+            weight_rows.append(
+                {
+                    "date": dt,
+                    "code": code,
+                    "weight": value / state.nav if state.nav > 0 else 0.0,
+                }
+            )
         ledger_rows.append(
             {
                 "date": dt,
@@ -410,4 +447,23 @@ def replay_paper_portfolio(
         previous_date = dt
 
     trades = pd.concat(trade_frames, ignore_index=True) if trade_frames else pd.DataFrame()
-    return PaperReplayResult(state, pd.DataFrame(ledger_rows), trades)
+    weights = (
+        pd.DataFrame(weight_rows)
+        .pivot(index="date", columns="code", values="weight")
+        .reindex(index=dates)
+        .fillna(0.0)
+        if weight_rows
+        else pd.DataFrame(index=dates)
+    )
+    snapshots = (
+        pd.concat(snapshot_frames, ignore_index=True)
+        if snapshot_frames
+        else pd.DataFrame()
+    )
+    return PaperReplayResult(
+        state,
+        pd.DataFrame(ledger_rows),
+        trades,
+        weights,
+        snapshots,
+    )

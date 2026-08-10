@@ -168,6 +168,7 @@ class FactorExposureResult:
     bench_report_sha256: str
     validity_issues: tuple[str, ...]
     overall_state: str
+    industry_review_mode: str = "required"
     auto_modify_strategy: bool = False
 
     def report(self) -> dict[str, Any]:
@@ -175,6 +176,7 @@ class FactorExposureResult:
             "schema_version": FACTOR_EXPOSURE_SCHEMA_VERSION,
             "run_id": self.run_id,
             "overall_state": self.overall_state,
+            "industry_review_mode": self.industry_review_mode,
             "auto_modify_strategy": False,
             "validity_issues": list(self.validity_issues),
             "policy": self.policy.to_dict(),
@@ -364,7 +366,7 @@ def _pair_decision(
 def analyze_factor_exposures(
     signals: pd.DataFrame,
     forward_returns: pd.DataFrame,
-    exposures: pd.DataFrame,
+    exposures: pd.DataFrame | None,
     *,
     factor_instances: Iterable[FactorInstance],
     policy: FactorExposurePolicy,
@@ -372,6 +374,7 @@ def analyze_factor_exposures(
     bench_policy_sha256: str,
     bench_report_sha256: str,
     validity_issues: Iterable[str] = (),
+    industry_review_mode: str = "required",
 ) -> FactorExposureResult:
     """在固定 OOS 上生成暴露与去重 shadow 证据。"""
     instances = tuple(factor_instances)
@@ -400,11 +403,22 @@ def analyze_factor_exposures(
         label="forward_returns",
         required={"date", "code", "forward_return"},
     )
-    exposure_frame = _normalise_frame(
-        exposures,
-        label="exposures",
-        required={"date", "code", "industry"},
-    )
+    if industry_review_mode not in {"required", "disabled"}:
+        raise ValueError("industry_review_mode 必须是 required/disabled")
+    if industry_review_mode == "required":
+        if exposures is None:
+            raise ValueError("required 行业审查必须提供 exposures")
+        exposure_frame = _normalise_frame(
+            exposures,
+            label="exposures",
+            required={"date", "code", "industry"},
+        )
+    else:
+        if exposures is not None:
+            raise ValueError(
+                "disabled 行业审查必须传 exposures=None，禁止静态行业误入报告"
+            )
+        exposure_frame = None
     for output in outputs:
         left[output] = pd.to_numeric(left[output], errors="coerce")
     right["forward_return"] = pd.to_numeric(
@@ -417,16 +431,18 @@ def analyze_factor_exposures(
         right["date"].between(start, end)
         & right["forward_return"].notna()
     ]
-    exposure_frame = exposure_frame[
-        exposure_frame["date"].between(start, end)
-    ]
-
-    signal_exposures = left[["date", "code", *outputs]].merge(
-        exposure_frame[["date", "code", "industry"]],
-        on=["date", "code"],
-        how="left",
-        validate="one_to_one",
-    )
+    if exposure_frame is not None:
+        exposure_frame = exposure_frame[
+            exposure_frame["date"].between(start, end)
+        ]
+        signal_exposures = left[["date", "code", *outputs]].merge(
+            exposure_frame[["date", "code", "industry"]],
+            on=["date", "code"],
+            how="left",
+            validate="one_to_one",
+        )
+    else:
+        signal_exposures = left[["date", "code", *outputs]].copy()
     factor_rows: list[dict[str, Any]] = []
     industry_rows: list[dict[str, Any]] = []
     coverage_breach = False
@@ -434,6 +450,21 @@ def analyze_factor_exposures(
         valid = signal_exposures[
             signal_exposures[instance.output_column].notna()
         ].copy()
+        if industry_review_mode == "disabled":
+            factor_rows.append(
+                {
+                    **instance.to_dict(),
+                    "n_signal_rows": int(len(valid)),
+                    "n_signal_days": int(valid["date"].nunique()),
+                    "industry_review_state": "disabled_for_pair_only_review",
+                    "n_industry_days": 0,
+                    "unknown_industry_ratio": np.nan,
+                    "mean_abs_industry_exposure": np.nan,
+                    "p95_abs_industry_exposure": np.nan,
+                    "max_abs_industry_exposure": np.nan,
+                }
+            )
+            continue
         industry_text = valid["industry"].astype("string").str.strip()
         unknown = (
             valid["industry"].isna()
@@ -469,6 +500,8 @@ def analyze_factor_exposures(
             {
                 **instance.to_dict(),
                 "n_signal_rows": int(len(valid)),
+                "n_signal_days": int(valid["date"].nunique()),
+                "industry_review_state": "reviewed",
                 "n_industry_days": int(grouped["date"].nunique()),
                 "unknown_industry_ratio": unknown_ratio,
                 "mean_abs_industry_exposure": (
@@ -605,8 +638,13 @@ def analyze_factor_exposures(
     pairs = pd.DataFrame(pair_rows)
     daily_pairs = pd.DataFrame(daily_rows)
     industries = pd.DataFrame(industry_rows)
+    review_days = (
+        factors["n_signal_days"]
+        if industry_review_mode == "disabled"
+        else factors["n_industry_days"]
+    )
     factors["counterfactual_state"] = np.where(
-        factors["n_industry_days"] >= policy.min_pair_days,
+        review_days >= policy.min_pair_days,
         "reviewed",
         "insufficient_data",
     )
@@ -641,6 +679,7 @@ def analyze_factor_exposures(
         bench_report_sha256=bench_report_sha256,
         validity_issues=tuple(issues),
         overall_state=overall_state,
+        industry_review_mode=industry_review_mode,
     )
 
 

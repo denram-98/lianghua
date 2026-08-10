@@ -2,8 +2,10 @@
 from __future__ import annotations
 
 import logging
+import os
 from dataclasses import dataclass, field
 from pathlib import Path
+import tempfile
 from typing import Iterable, List, Optional
 
 import pandas as pd
@@ -157,11 +159,16 @@ class RealDataLoader(DataLoader):
     financial_panel_path: str | Path | None = None
     financial_bypass_proxy: bool = False
     checkpoint_per_symbol: bool = False
+    checkpoint_interval_symbols: int = 1
     coverage_manifest_enabled: bool = False
     coverage_manifest_file: str | Path | None = None
 
     def _should_checkpoint(self, cache: Path | None) -> bool:
         return bool(self.checkpoint_per_symbol and cache is not None)
+
+    def _checkpoint_due(self, *, index: int, total: int) -> bool:
+        interval = max(1, int(self.checkpoint_interval_symbols))
+        return index % interval == 0 or index == total
 
     def _persist_checkpoint(
         self,
@@ -173,7 +180,18 @@ class RealDataLoader(DataLoader):
         total: int,
     ) -> None:
         cache.parent.mkdir(parents=True, exist_ok=True)
-        frame.to_parquet(cache, index=False)
+        fd, raw = tempfile.mkstemp(
+            prefix=f".{cache.name}.",
+            suffix=".tmp",
+            dir=cache.parent,
+        )
+        os.close(fd)
+        temporary = Path(raw)
+        try:
+            frame.to_parquet(temporary, index=False)
+            os.replace(temporary, cache)
+        finally:
+            temporary.unlink(missing_ok=True)
         logger.info(
             "checkpoint [%d/%d] %s 已写入 %s (%d 行, %d 只)",
             index,
@@ -229,11 +247,11 @@ class RealDataLoader(DataLoader):
             logger.info("从缓存加载: %s (约 %.0f MB，读取中...)", cache, size_mb)
             cached = pd.read_parquet(cache)
             logger.info("缓存已读入: %d 行", len(cached))
-            if self._is_intraday_bar():
+            if self.coverage_manifest_enabled or self._is_intraday_bar():
                 cached = self._maybe_fill_missing_universe(
                     cached, cache, start_s=start_s, end_s=end_s, universe=universe
                 )
-            elif self.incremental_update:
+            if not self._is_intraday_bar() and self.incremental_update:
                 cached = self._maybe_incremental_update(
                     cached, cache, start_s=start_s, end_s=end_s, universe=universe
                 )
@@ -306,6 +324,8 @@ class RealDataLoader(DataLoader):
         frames: list[pd.DataFrame] = []
         checkpoint_enabled = self._should_checkpoint(cache)
         accumulated = checkpoint_base.copy() if checkpoint_base is not None else None
+        last_success: tuple[int, str] | None = None
+        last_checkpoint_index = 0
         if accumulated is not None:
             accumulated["date"] = pd.to_datetime(accumulated["date"])
         for i, code in enumerate(codes, 1):
@@ -326,23 +346,42 @@ class RealDataLoader(DataLoader):
                 raw["adj_factor"] = 1.0
                 raw = apply_metadata_to_prices(raw, st_map, industry_map)
                 frames.append(raw)
+                last_success = (i, code)
                 if checkpoint_enabled and cache is not None:
                     accumulated = (
                         self._merge_price_frames(accumulated, raw)
                         if accumulated is not None
                         else raw.copy()
                     )
-                    self._persist_checkpoint(
-                        cache,
-                        accumulated,
-                        code=code,
-                        index=i,
-                        total=len(codes),
-                    )
+                    if self._checkpoint_due(index=i, total=len(codes)):
+                        self._persist_checkpoint(
+                            cache,
+                            accumulated,
+                            code=code,
+                            index=i,
+                            total=len(codes),
+                        )
+                        last_checkpoint_index = i
             except Exception as e:
                 logger.warning("[%d/%d] %s 跳过: %s", i, len(codes), code, e)
             if i % 20 == 0:
                 logger.info("进度 %d/%d", i, len(codes))
+
+        if (
+            checkpoint_enabled
+            and cache is not None
+            and accumulated is not None
+            and last_success is not None
+            and last_checkpoint_index != last_success[0]
+        ):
+            last_success_index, last_success_code = last_success
+            self._persist_checkpoint(
+                cache,
+                accumulated,
+                code=last_success_code,
+                index=last_success_index,
+                total=len(codes),
+            )
 
         if not frames:
             if checkpoint_enabled and accumulated is not None and not accumulated.empty:
@@ -388,7 +427,7 @@ class RealDataLoader(DataLoader):
         end_s: str,
         universe: Optional[Iterable[str]],
     ) -> pd.DataFrame:
-        """分钟线：对比目标股票池，仅拉取缓存中缺失的标的（全区间）。"""
+        """coverage/分钟线：按权威股票池补拉缓存缺失标的的全区间。"""
         out = cached.copy()
         out["date"] = pd.to_datetime(out["date"])
         target_codes = self._resolve_codes(universe)
@@ -479,6 +518,14 @@ class RealDataLoader(DataLoader):
             target_end = calendar_end
         cache_max = out["date"].max()
         codes = sorted(out["code"].astype(str).map(normalize_stock_code).unique())
+
+        if self.coverage_manifest_enabled and cache_max >= target_end:
+            logger.info(
+                "PIT coverage 模式已到目标交易日 %s；"
+                "历史成分并集不要求全部在末日有行情，逐日缺口交由 coverage 审计",
+                target_end.strftime("%Y-%m-%d"),
+            )
+            return out
 
         missing_on_target = self._codes_missing_on_date(out, target_end, codes)
         if cache_max >= target_end:

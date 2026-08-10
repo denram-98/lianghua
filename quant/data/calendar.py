@@ -28,7 +28,7 @@ def is_trading_day(d: date | pd.Timestamp | str) -> bool:
 
 
 def latest_trading_day(on_or_before: Optional[date | str] = None) -> pd.Timestamp:
-    ref = pd.Timestamp(on_or_before or datetime.now().date())
+    ref = pd.Timestamp(on_or_before or datetime.now().date()).normalize()
     cal = _calendar()
     if cal is not None:
         sessions = cal.sessions_in_range(ref - pd.Timedelta(days=30), ref)
@@ -40,7 +40,7 @@ def latest_trading_day(on_or_before: Optional[date | str] = None) -> pd.Timestam
 
 
 def trading_days_between(start: str, end: str) -> pd.DatetimeIndex:
-    s, e = pd.Timestamp(start), pd.Timestamp(end)
+    s, e = pd.Timestamp(start).normalize(), pd.Timestamp(end).normalize()
     cal = _calendar()
     if cal is not None:
         return cal.sessions_in_range(s, e)
@@ -49,7 +49,7 @@ def trading_days_between(start: str, end: str) -> pd.DatetimeIndex:
 
 def next_trading_day_after(d: date | pd.Timestamp | str) -> pd.Timestamp:
     """严格晚于 d 的下一个交易日。"""
-    dt = pd.Timestamp(d) + pd.Timedelta(days=1)
+    dt = pd.Timestamp(d).normalize() + pd.Timedelta(days=1)
     cal = _calendar()
     if cal is not None:
         end = dt + pd.Timedelta(days=30)
@@ -63,7 +63,7 @@ def next_trading_day_after(d: date | pd.Timestamp | str) -> pd.Timestamp:
 
 def previous_trading_day_before(d: date | pd.Timestamp | str) -> pd.Timestamp:
     """严格早于 d 的最近一个交易日。"""
-    dt = pd.Timestamp(d)
+    dt = pd.Timestamp(d).normalize()
     cal = _calendar()
     if cal is not None:
         sessions = cal.sessions_in_range(dt - pd.Timedelta(days=60), dt - pd.Timedelta(days=1))

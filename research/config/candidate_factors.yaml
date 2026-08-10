@@ -1,0 +1,53 @@
+# 外部候选研究政策；与正式 Strategy Specification 完全分离。
+schema_version: 1
+
+trust:
+  random_seed: 20260729
+
+screening:
+  min_post_warmup_coverage: 0.90
+  min_valid_days: 60
+  min_cross_section: 20
+  min_nonconstant_day_ratio: 0.95
+  max_mean_rank_turnover: 0.50
+  overlap_abs_rank_correlation: 0.90
+
+alpha_bench:
+  fixed_oos_start: "2024-01-01"
+  fixed_oos_end: "2024-12-31"
+  forward_days: 5
+  train_years: 2
+  test_months: 6
+  step_months: 6
+  random_trials: 499
+  min_cross_section: 20
+  min_oos_days: 240
+  min_signal_label_ratio: 0.90
+  min_oos_ic_mean: 0.02
+  min_oos_ic_ir: 0.30
+  max_random_p_value: 0.05
+  min_walk_forward_folds: 3
+  min_positive_fold_ratio: 0.60
+  min_median_fold_ic: 0.00
+
+factor_exposure:
+  min_cross_section: 20
+  min_pair_days: 120
+  min_pair_coverage: 0.90
+  max_abs_rank_correlation: 0.80
+  min_incremental_ic: 0.005
+  max_unknown_industry_ratio: 0.01
+
+decay_monitor:
+  observation_window_days: 60
+  min_baseline_days: 120
+  min_observation_windows: 2
+  min_window_coverage: 0.90
+  warn_mean_ratio: 0.75
+  decay_mean_ratio: 0.50
+  warn_ir_ratio: 0.75
+  decay_ir_ratio: 0.50
+  warn_positive_rate_drop: 0.10
+  decay_positive_rate_drop: 0.20
+  min_consecutive_decay_windows: 2
+  tolerance: 1.0e-10

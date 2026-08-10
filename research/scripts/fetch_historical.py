@@ -1,4 +1,4 @@
-"""回测子项目专用：拉取 BaoStock 5 分钟历史并写入 data/prices_baostock。"""
+"""研究专用：按 research/config/data.yaml 构建 BaoStock 日线 PIT 缓存。"""
 from __future__ import annotations
 
 import subprocess

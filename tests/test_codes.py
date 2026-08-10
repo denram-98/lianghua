@@ -4,6 +4,8 @@ from quant.data.codes import normalize_stock_code, is_a_share_code, exchange_pre
 def test_normalize_prefix_suffix():
     assert normalize_stock_code("SH600519") == "600519"
     assert normalize_stock_code("600519.SH") == "600519"
+    assert normalize_stock_code("sh.600519") == "600519"
+    assert normalize_stock_code("sz.000001") == "000001"
     assert normalize_stock_code("000001") == "000001"
 
 

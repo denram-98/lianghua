@@ -1,4 +1,4 @@
-# BaoStock 5 分钟历史（回测子项目专用）
+# BaoStock 日线 PIT 历史（正式因子研究专用）
 # 用法: python research/scripts/fetch_historical.py
 #       python research/scripts/fetch_historical.py --force   # 全量重拉
 # 默认：对比 csi500 股票池，仅补拉缓存中缺失的标的
@@ -11,7 +11,9 @@ codes: []
 max_stocks: null
 
 start: "2020-01-01"
-end: null
+# 固定研究样本截止日，必须与已验证的 PIT 成分证据一致。
+# 需要更新时先运行 fetch_membership，再同时更新这里。
+end: "2026-07-29"
 
 tushare_token: null
 
@@ -34,12 +36,18 @@ financial:
 
 coverage:
   write_manifest: true
-  manifest_path: data/prices_baostock/prices.coverage.json
+  manifest_path: data/prices_baostock/prices_pit.coverage.json
+  membership:
+    required: true
+    provider: baostock
+    panel_path: data/prices_baostock/csi500_membership.parquet
+    receipt_path: data/prices_baostock/csi500_membership.receipt.json
 
 fetcher:
-  bar_frequency: "5"
+  bar_frequency: "d"
   incremental_update: true
-  checkpoint_per_symbol: true       # 每拉完一只即写盘，中断可续拉
+  checkpoint_per_symbol: true       # 启用按标的批次原子 checkpoint
+  checkpoint_interval_symbols: 10   # 每10只写盘；中断最多重拉9只
   incremental_through_signal_day: false
   enable_circuit_breaker: true
   circuit_fail_threshold: 5
@@ -50,4 +58,4 @@ fetcher:
 
 output:
   dir: data/prices_baostock
-  filename: prices.parquet
+  filename: prices_pit.parquet

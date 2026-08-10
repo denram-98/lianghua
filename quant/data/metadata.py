@@ -98,9 +98,20 @@ def apply_metadata_to_prices(
     """将 code 级 ST/行业写入行情表，并刷新停牌列。"""
     out = df.copy()
     out["code"] = out["code"].map(lambda c: normalize_stock_code(str(c)))
-    out["is_st"] = out["code"].map(lambda c: bool(st_map.get(c, False)))
+    mapped_st = out["code"].map(lambda c: bool(st_map.get(c, False)))
+    if "is_st" in out.columns:
+        out["is_st"] = out["is_st"].fillna(False).astype(bool) | mapped_st
+    else:
+        out["is_st"] = mapped_st
     out["industry"] = out["code"].map(lambda c: industry_map.get(c, "UNKNOWN"))
-    out["is_suspended"] = infer_suspended_rows(out)
+    inferred_suspended = infer_suspended_rows(out)
+    if "is_suspended" in out.columns:
+        out["is_suspended"] = (
+            out["is_suspended"].fillna(False).astype(bool)
+            | inferred_suspended
+        )
+    else:
+        out["is_suspended"] = inferred_suspended
     return out
 
 

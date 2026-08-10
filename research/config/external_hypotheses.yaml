@@ -1,0 +1,212 @@
+schema_version: 1
+hypotheses:
+- hypothesis_id: external_equal_weight_low_beta_proxy
+  version: 1.0.0
+  title: PIT等权市场低贝塔代理
+  statement: 相对当日CSI 500等权市场的过去252日贝塔越低，未来五日Rank IC越高。
+  rationale: 若低贝塔异象在本地市场存在，系统风险暴露较低的股票可能获得更高风险调整后收益；该实现只是原BAB组合的价格代理。
+  registration_mode: retrospective
+  registered_at: '2026-08-01T00:00:00+08:00'
+  universe: csi500
+  horizon_days: 5
+  factor_bindings:
+  - factor_ref: external_academic_bab@1.0.0
+    parameters_sha256: 5906bafcd215904b374f4b0ce34d461eabad524fe876c88ee76f3a30b0d35d72
+    role: primary
+  negation_conditions:
+  - condition_id: non_positive_oos_ic
+    factor_ref: external_academic_bab@1.0.0
+    parameters_sha256: 5906bafcd215904b374f4b0ce34d461eabad524fe876c88ee76f3a30b0d35d72
+    metric: oos_ic_mean
+    operator: lte
+    threshold: 0.0
+    description: 固定样本外平均Rank IC不为正。
+- hypothesis_id: external_high52w_anchor_momentum
+  version: 1.0.0
+  title: 52周高点锚定动量
+  statement: 越接近过去252日最高价的股票，未来五日Rank IC越高。
+  rationale: 投资者以历史高点为锚并反应不足，可能造成价格延续。
+  registration_mode: retrospective
+  registered_at: '2026-07-29T00:00:00+08:00'
+  universe: csi500
+  horizon_days: 5
+  factor_bindings:
+  - factor_ref: external_academic_high52w@1.1.0
+    parameters_sha256: 5906bafcd215904b374f4b0ce34d461eabad524fe876c88ee76f3a30b0d35d72
+    role: primary
+  negation_conditions:
+  - condition_id: non_positive_oos_ic
+    factor_ref: external_academic_high52w@1.1.0
+    parameters_sha256: 5906bafcd215904b374f4b0ce34d461eabad524fe876c88ee76f3a30b0d35d72
+    metric: oos_ic_mean
+    operator: lte
+    threshold: 0.0
+    description: 固定样本外平均Rank IC不为正。
+- hypothesis_id: external_amihud_illiquidity_premium
+  version: 1.0.0
+  title: Amihud非流动性代理溢价
+  statement: 按上游 close乘volume 代理成交额计算的价格冲击较高股票，未来五日Rank IC越高。
+  rationale: 该价格量代理若能刻画流动性供给不足，可能对应更高的预期收益补偿；它不等同于真实成交额口径。
+  registration_mode: retrospective
+  registered_at: '2026-07-29T00:00:00+08:00'
+  universe: csi500
+  horizon_days: 5
+  factor_bindings:
+  - factor_ref: external_academic_illiq@1.1.0
+    parameters_sha256: 95dbf99774066fc30b15deb89ca42bb0775fccb409634eb5410a9e95a8e9e1e9
+    role: primary
+  negation_conditions:
+  - condition_id: non_positive_oos_ic
+    factor_ref: external_academic_illiq@1.1.0
+    parameters_sha256: 95dbf99774066fc30b15deb89ca42bb0775fccb409634eb5410a9e95a8e9e1e9
+    metric: oos_ic_mean
+    operator: lte
+    threshold: 0.0
+    description: 固定样本外平均Rank IC不为正。
+- hypothesis_id: external_short_term_reversal
+  version: 1.0.0
+  title: 21日短期反转
+  statement: 过去21日收益较低的股票，未来五日Rank IC越高。
+  rationale: 短期流动性冲击和投资者过度反应可能随后均值回归。
+  registration_mode: retrospective
+  registered_at: '2026-07-29T00:00:00+08:00'
+  universe: csi500
+  horizon_days: 5
+  factor_bindings:
+  - factor_ref: external_academic_strev@1.1.0
+    parameters_sha256: 95dbf99774066fc30b15deb89ca42bb0775fccb409634eb5410a9e95a8e9e1e9
+    role: primary
+  negation_conditions:
+  - condition_id: non_positive_oos_ic
+    factor_ref: external_academic_strev@1.1.0
+    parameters_sha256: 95dbf99774066fc30b15deb89ca42bb0775fccb409634eb5410a9e95a8e9e1e9
+    metric: oos_ic_mean
+    operator: lte
+    threshold: 0.0
+    description: 固定样本外平均Rank IC不为正。
+- hypothesis_id: external_negative_return_skewness
+  version: 1.0.0
+  title: 60日收益负偏度补偿
+  statement: 过去60日日收益偏度较低的股票，未来五日Rank IC越高。
+  rationale: 近期收益分布的左尾风险若需要补偿，负偏度更明显的股票可能对应更高预期收益。
+  registration_mode: retrospective
+  registered_at: '2026-08-01T00:00:00+08:00'
+  universe: csi500
+  horizon_days: 5
+  factor_bindings:
+  - factor_ref: external_academic_retskew@1.1.0
+    parameters_sha256: a18f8fd450a33d262b51827be6fd1bde1fdb112965f840a60182d4516a00cfd8
+    role: primary
+  negation_conditions:
+  - condition_id: non_positive_oos_ic
+    factor_ref: external_academic_retskew@1.1.0
+    parameters_sha256: a18f8fd450a33d262b51827be6fd1bde1fdb112965f840a60182d4516a00cfd8
+    metric: oos_ic_mean
+    operator: lte
+    threshold: 0.0
+    description: 固定样本外平均Rank IC不为正。
+- hypothesis_id: external_inverse_volume_growth_reversal
+  version: 1.0.0
+  title: 60日成交量增长反转代理
+  statement: 60日平均成交量的对数值相较60个交易日前下降越多，未来五日Rank IC越高。
+  rationale: 若异常活跃度扩张包含短期拥挤或过度交易，成交量扩张较弱或转为收缩的股票可能随后获得相对更高收益；该定义只描述量价代理，不冒充经典CMA。
+  registration_mode: retrospective
+  registered_at: '2026-08-01T00:00:00+08:00'
+  universe: csi500
+  horizon_days: 5
+  factor_bindings:
+  - factor_ref: external_vibe_inverse_volume_growth@1.0.0
+    parameters_sha256: 240c315e0d790e908ca9f9807a378e6910f99543605d6cecac924878bf96e0cf
+    role: primary
+  negation_conditions:
+  - condition_id: non_positive_oos_ic
+    factor_ref: external_vibe_inverse_volume_growth@1.0.0
+    parameters_sha256: 240c315e0d790e908ca9f9807a378e6910f99543605d6cecac924878bf96e0cf
+    metric: oos_ic_mean
+    operator: lte
+    threshold: 0.0
+    description: 固定样本外平均Rank IC不为正。
+- hypothesis_id: external_correlation_rewiring_stability
+  version: 1.0.0
+  title: PIT相关结构稳定性溢价
+  statement: 与同日CSI 500成员的收益相关结构在过去20日相对前置120日变化越小，未来五日Rank IC越高。
+  rationale: 若相关结构快速重连代表拥挤、风险传染或结构性不确定性，关系更稳定的股票可能获得更高的短期风险调整后收益；该定义是待检验的结构风险代理，不宣称已有收益预测证据。
+  registration_mode: retrospective
+  registered_at: '2026-08-01T00:00:00+08:00'
+  universe: csi500
+  horizon_days: 5
+  factor_bindings:
+  - factor_ref: external_vibe_corr_rewire_stability@1.0.0
+    parameters_sha256: 962c5bfffaf4c13be2d03d1890d8507ec98383dca8f728c6e0e6c885bbb27ac2
+    role: primary
+  negation_conditions:
+  - condition_id: non_positive_oos_ic
+    factor_ref: external_vibe_corr_rewire_stability@1.0.0
+    parameters_sha256: 962c5bfffaf4c13be2d03d1890d8507ec98383dca8f728c6e0e6c885bbb27ac2
+    metric: oos_ic_mean
+    operator: lte
+    threshold: 0.0
+    description: 固定样本外平均Rank IC不为正。
+- hypothesis_id: external_long_term_price_reversal
+  version: 1.0.0
+  title: 252日长期价格反转代理
+  statement: 过去252日价格收益较低的股票，未来五日Rank IC越高。
+  rationale: 若长期价格偏离包含过度反应，过去一年表现较弱的股票可能随后均值回归；该定义只检验纯价格反转，不冒充经典HML价值因子。
+  registration_mode: retrospective
+  registered_at: '2026-08-02T00:00:00+08:00'
+  universe: csi500
+  horizon_days: 5
+  factor_bindings:
+  - factor_ref: external_vibe_long_term_reversal@1.0.0
+    parameters_sha256: 5906bafcd215904b374f4b0ce34d461eabad524fe876c88ee76f3a30b0d35d72
+    role: primary
+  negation_conditions:
+  - condition_id: non_positive_oos_ic
+    factor_ref: external_vibe_long_term_reversal@1.0.0
+    parameters_sha256: 5906bafcd215904b374f4b0ce34d461eabad524fe876c88ee76f3a30b0d35d72
+    metric: oos_ic_mean
+    operator: lte
+    threshold: 0.0
+    description: 固定样本外平均Rank IC不为正。
+- hypothesis_id: external_qlib_kmid2_price_shape
+  version: 1.0.0
+  title: K线实体相对振幅短期延续
+  statement: 收盘相对开盘的K线实体占当日振幅比例越高，未来五日Rank IC越高。
+  rationale: 较强的日内收盘方向可能包含尚未完全消化的短期价格压力；该定义只检验固定Qlib KMID2价格形态，不宣称已有预测证据。
+  registration_mode: retrospective
+  registered_at: '2026-08-09T00:00:00+08:00'
+  universe: csi500
+  horizon_days: 5
+  factor_bindings:
+  - factor_ref: external_microsoft_qlib_kmid2@1.0.0
+    parameters_sha256: 44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a
+    role: primary
+  negation_conditions:
+  - condition_id: non_positive_oos_ic
+    factor_ref: external_microsoft_qlib_kmid2@1.0.0
+    parameters_sha256: 44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a
+    metric: oos_ic_mean
+    operator: lte
+    threshold: 0.0
+    description: 固定样本外平均Rank IC不为正。
+- hypothesis_id: external_qlib_rsv20_price_position
+  version: 1.0.0
+  title: 20日区间价格位置动量
+  statement: 收盘价越接近过去20个交易日高点，未来五日Rank IC越高。
+  rationale: 价格保持在近期交易区间上沿可能反映趋势延续；该定义需要与现有52周高点候选做重复性审查，不宣称已有预测证据。
+  registration_mode: retrospective
+  registered_at: '2026-08-09T00:00:00+08:00'
+  universe: csi500
+  horizon_days: 5
+  factor_bindings:
+  - factor_ref: external_microsoft_qlib_rsv20@1.0.0
+    parameters_sha256: 10310729ede8d5d8aae299a45ca19bd31156bb77ce7b6bbe10146ba25e90b352
+    role: primary
+  negation_conditions:
+  - condition_id: non_positive_oos_ic
+    factor_ref: external_microsoft_qlib_rsv20@1.0.0
+    parameters_sha256: 10310729ede8d5d8aae299a45ca19bd31156bb77ce7b6bbe10146ba25e90b352
+    metric: oos_ic_mean
+    operator: lte
+    threshold: 0.0
+    description: 固定样本外平均Rank IC不为正。

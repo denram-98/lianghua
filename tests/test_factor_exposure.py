@@ -325,6 +325,35 @@ def test_industry_metadata_requires_pit_adapter(monkeypatch) -> None:
     assert research_common.factor_exposure_validity_issues(
         pit, pd.DataFrame()
     ) == ("base_integrity_issue",)
+    assert research_common.factor_exposure_validity_issues(
+        legacy,
+        pd.DataFrame(),
+        require_industry_pit=False,
+    ) == ("base_integrity_issue",)
+
+
+def test_pair_only_review_never_emits_industry_claims() -> None:
+    signals, returns, _ = _frames()
+
+    result = analyze_factor_exposures(
+        signals,
+        returns,
+        None,
+        factor_instances=_instances(),
+        policy=_policy(),
+        run_id="run",
+        bench_policy_sha256="c" * 64,
+        bench_report_sha256="d" * 64,
+        industry_review_mode="disabled",
+    )
+
+    assert result.overall_state == "reviewed"
+    assert result.industry_review_mode == "disabled"
+    assert result.industries.empty
+    assert result.factors["industry_review_state"].eq(
+        "disabled_for_pair_only_review"
+    ).all()
+    assert result.report()["industry_exposures"] == []
 
 
 def test_single_factor_still_receives_industry_exposure_review() -> None:

@@ -25,6 +25,7 @@ from quant.data.coverage import (
     coverage_manifest_path,
     load_coverage_manifest,
 )
+from quant.data.membership import load_membership_evidence
 from quant.research import ResearchRunCard
 from quant.features.data_ingestion import (
     build_tradable_universe as _build_tradable_universe,
@@ -46,8 +47,46 @@ def load_experiment() -> dict[str, Any]:
     return _load_experiment(PROFILE)
 
 
-def load_prices() -> pd.DataFrame:
-    return load_prices_from_experiment(PROFILE)
+def load_candidate_membership(
+    experiment: dict[str, Any] | None = None,
+) -> pd.DataFrame:
+    """从研究配置加载并验证候选因子的 PIT 成分证据。"""
+    config = load_experiment() if experiment is None else experiment
+    data = config.get("data", {})
+    membership_cfg = data.get("coverage", {}).get("membership", {})
+    if membership_cfg.get("required") is not True:
+        raise ValueError("候选研究必须启用 PIT membership")
+    panel_value = membership_cfg.get("panel_path")
+    receipt_value = membership_cfg.get("receipt_path")
+    if not panel_value or not receipt_value:
+        raise ValueError("候选研究 PIT membership 缺少 panel_path/receipt_path")
+    panel_path = Path(str(panel_value))
+    receipt_path = Path(str(receipt_value))
+    if not panel_path.is_absolute():
+        panel_path = REPO_ROOT / panel_path
+    if not receipt_path.is_absolute():
+        receipt_path = REPO_ROOT / receipt_path
+    panel, _ = load_membership_evidence(
+        panel_path,
+        receipt_path=receipt_path,
+        expected_universe=str(data.get("universe", "")),
+        expected_provider=str(membership_cfg.get("provider", "baostock")),
+    )
+    return panel
+
+
+def load_prices(
+    *,
+    require_pit_membership: bool | None = None,
+    cache_file_override: str | None = None,
+    attach_financials: bool | None = None,
+) -> pd.DataFrame:
+    return load_prices_from_experiment(
+        PROFILE,
+        require_pit_membership=require_pit_membership,
+        cache_file_override=cache_file_override,
+        attach_financials=attach_financials,
+    )
 
 
 def build_tradable_universe(prices: pd.DataFrame) -> pd.DataFrame:
@@ -58,8 +97,12 @@ def make_strategy():
     return _make_strategy(PROFILE)
 
 
-def validate_strategy_data(prices: pd.DataFrame) -> None:
-    """按共享 Strategy Specification 校验研究数据契约。"""
+def validate_strategy_data(
+    prices: pd.DataFrame,
+    *,
+    require_financials: bool | None = None,
+) -> None:
+    """校验研究数据契约；候选纯量价流程可显式跳过财务要求。"""
     exp = load_experiment()
     strategy = exp["strategy"]
     data = exp.get("data", {})
@@ -69,9 +112,11 @@ def validate_strategy_data(prices: pd.DataFrame) -> None:
     errors = precheck_data(
         prices,
         skip_staleness=True,
-        require_financials=float(
-            strategy.get("factor_weights", {}).get("value", 0)
-        ) > 0,
+        require_financials=(
+            float(strategy.get("factor_weights", {}).get("value", 0)) > 0
+            if require_financials is None
+            else bool(require_financials)
+        ),
         min_financial_coverage=float(
             financial.get("min_latest_coverage", 0.80)
         ),
@@ -108,6 +153,8 @@ def validate_strategy_data(prices: pd.DataFrame) -> None:
 def alpha_bench_validity_issues(
     experiment: dict[str, Any],
     prices: pd.DataFrame,
+    *,
+    factor_outputs: tuple[str, ...] | None = None,
 ) -> tuple[str, ...]:
     """把数据 Adapter 的时点证据转换为 Alpha Bench 有效性问题。"""
     data = experiment.get("data", {})
@@ -132,12 +179,17 @@ def alpha_bench_validity_issues(
         if manifest.get("membership_mode") != "point_in_time":
             issues.append("universe_membership_not_point_in_time")
 
-    value_weight = float(
-        experiment.get("strategy", {})
-        .get("factor_weights", {})
-        .get("value", 0)
+    requires_financial_pit = (
+        "value" in factor_outputs
+        if factor_outputs is not None
+        else float(
+            experiment.get("strategy", {})
+            .get("factor_weights", {})
+            .get("value", 0)
+        )
+        > 0
     )
-    if value_weight > 0:
+    if requires_financial_pit:
         if "financial_ann_date" not in prices.columns:
             issues.append("financial_pit_evidence_missing")
         else:
@@ -154,16 +206,29 @@ def alpha_bench_validity_issues(
 def factor_exposure_validity_issues(
     experiment: dict[str, Any],
     prices: pd.DataFrame,
+    *,
+    factor_outputs: tuple[str, ...] | None = None,
+    require_industry_pit: bool = True,
 ) -> tuple[str, ...]:
-    """暴露审查继承研究完整性，并要求行业元数据符合 PIT。"""
-    issues = list(alpha_bench_validity_issues(experiment, prices))
-    provider = str(
-        experiment.get("data", {})
-        .get("metadata", {})
-        .get("provider", "")
-    ).lower()
-    if provider not in {"pit", "point_in_time"}:
-        issues.append("industry_metadata_not_point_in_time")
+    """继承研究完整性；仅正式行业审查要求行业元数据符合 PIT。"""
+    if factor_outputs is None:
+        issues = list(alpha_bench_validity_issues(experiment, prices))
+    else:
+        issues = list(
+            alpha_bench_validity_issues(
+                experiment,
+                prices,
+                factor_outputs=factor_outputs,
+            )
+        )
+    if require_industry_pit:
+        provider = str(
+            experiment.get("data", {})
+            .get("metadata", {})
+            .get("provider", "")
+        ).lower()
+        if provider not in {"pit", "point_in_time"}:
+            issues.append("industry_metadata_not_point_in_time")
     return tuple(dict.fromkeys(issues))
 
 
@@ -244,6 +309,7 @@ __all__ = [
     "PROFILE",
     "load_yaml",
     "load_experiment",
+    "load_candidate_membership",
     "load_prices",
     "build_tradable_universe",
     "make_strategy",

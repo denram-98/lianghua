@@ -26,6 +26,8 @@ import sys
 
 from pathlib import Path
 
+import pandas as pd
+
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -36,7 +38,13 @@ sys.path.insert(0, str(ROOT))
 
 from quant.common.config import get_repo_root, load_yaml
 
-from quant.data import clean_prices
+from quant.data import (
+    clean_prices,
+    finalize_coverage_manifest,
+    load_membership_evidence,
+    membership_union_codes,
+)
+from quant.data.calendar import latest_trading_day, trading_days_between
 
 from quant.features.data_ingestion import build_real_data_loader_from_data_cfg
 
@@ -108,6 +116,9 @@ def main() -> None:
 
     out_file = ROOT / out_cfg.get("dir", "data/prices") / out_cfg.get("filename", "prices.parquet")
 
+    start = args.start or cfg.get("start", "2022-01-01")
+    end = args.end or cfg.get("end")
+
 
 
     codes = None
@@ -115,6 +126,61 @@ def main() -> None:
     if args.codes:
 
         codes = [c.strip() for c in args.codes.split(",") if c.strip()]
+
+    membership_panel_file = None
+    membership_receipt_file = None
+    membership_cfg = (cfg.get("coverage") or {}).get("membership") or {}
+    if membership_cfg.get("required", False):
+        if args.max_stocks is not None:
+            raise ValueError(
+                "PIT membership 模式禁止 --max-stocks 静默缩小股票池"
+            )
+        expected_universe = str(cfg.get("universe", "")).strip()
+        if args.universe and args.universe != expected_universe:
+            raise ValueError("--universe 与 PIT membership 配置不一致")
+        panel_value = membership_cfg.get("panel_path")
+        receipt_value = membership_cfg.get("receipt_path")
+        if not panel_value or not receipt_value:
+            raise ValueError("PIT membership 缺少 panel_path/receipt_path")
+        membership_panel_file = Path(panel_value)
+        membership_receipt_file = Path(receipt_value)
+        if not membership_panel_file.is_absolute():
+            membership_panel_file = ROOT / membership_panel_file
+        if not membership_receipt_file.is_absolute():
+            membership_receipt_file = ROOT / membership_receipt_file
+        membership, receipt = load_membership_evidence(
+            membership_panel_file,
+            receipt_path=membership_receipt_file,
+            expected_universe=expected_universe,
+            expected_provider=str(membership_cfg.get("provider", "baostock")),
+        )
+        request_end = latest_trading_day(
+            end or pd.Timestamp.today()
+        ).normalize()
+        expected_sessions = pd.DatetimeIndex(
+            pd.to_datetime(trading_days_between(start, request_end))
+        ).normalize()
+        window = membership[
+            membership["date"].isin(expected_sessions)
+        ].copy()
+        observed_sessions = pd.DatetimeIndex(
+            window["date"].drop_duplicates().sort_values()
+        )
+        if not observed_sessions.equals(expected_sessions):
+            raise ValueError(
+                "PIT membership 未完整覆盖本次价格请求交易日；"
+                "请先运行 fetch_membership"
+            )
+        pit_codes = membership_union_codes(window)
+        if codes is not None and sorted(set(codes)) != pit_codes:
+            raise ValueError("--codes 必须精确等于 PIT 历史成分并集")
+        codes = pit_codes
+        logger.info(
+            "PIT membership 已验证: %d 个交易日，历史并集 %d 只，evidence=%s",
+            len(expected_sessions),
+            len(codes),
+            receipt["evidence_sha256"],
+        )
 
 
 
@@ -140,14 +206,6 @@ def main() -> None:
 
         loader.enrich_financials = False
 
-
-
-    start = args.start or cfg.get("start", "2022-01-01")
-
-    end = args.end or cfg.get("end")
-
-
-
     if args.morning:
         logger.info(
             "盘前拉数：补上一交易日 K 线；财务快照按需延续/定期刷新"
@@ -157,6 +215,21 @@ def main() -> None:
     prices = loader.load_prices(start, end)
 
     prices = clean_prices(prices)
+
+    if loader.coverage_manifest_enabled:
+        manifest_file = (
+            Path(loader.coverage_manifest_file)
+            if loader.coverage_manifest_file
+            else out_file.with_name(f"{out_file.stem}.coverage.json")
+        )
+        finalize_coverage_manifest(
+            manifest_file,
+            cache_path=out_file,
+            prices=prices,
+            membership_panel_path=membership_panel_file,
+            membership_receipt_path=membership_receipt_file,
+        )
+        logger.info("coverage 清单已绑定实际缓存: %s", manifest_file)
 
     try:
         from quant.data.fetchers.baostock_source import baostock_logout

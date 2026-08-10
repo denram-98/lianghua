@@ -36,6 +36,15 @@ from .hypothesis_registry import (
     load_hypothesis_registry,
 )
 from .run_card import ResearchRunCard
+from .portfolio_drift import (
+    PORTFOLIO_DRIFT_SCHEMA_VERSION,
+    PORTFOLIO_DRIFT_STATES,
+    PortfolioDriftPolicy,
+    PortfolioDriftResult,
+    StatefulPortfolioDriftEvidence,
+    VectorPortfolioDriftEvidence,
+    analyze_portfolio_drift,
+)
 from .risk_xray import (
     RISK_XRAY_SCHEMA_VERSION,
     RiskXRayPolicy,
@@ -74,6 +83,13 @@ __all__ = [
     "NegationCondition",
     "REGISTRATION_MODES",
     "ResearchRunCard",
+    "PORTFOLIO_DRIFT_SCHEMA_VERSION",
+    "PORTFOLIO_DRIFT_STATES",
+    "PortfolioDriftPolicy",
+    "PortfolioDriftResult",
+    "StatefulPortfolioDriftEvidence",
+    "VectorPortfolioDriftEvidence",
+    "analyze_portfolio_drift",
     "RISK_XRAY_SCHEMA_VERSION",
     "RiskXRayPolicy",
     "RiskXRayResult",

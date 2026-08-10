@@ -62,6 +62,31 @@ def test_apply_metadata_to_prices():
     assert not bool(out.iloc[0]["is_st"])
 
 
+def test_apply_metadata_preserves_native_st_and_suspension_flags():
+    df = pd.DataFrame(
+        {
+            "date": pd.to_datetime(["2024-01-02"]),
+            "code": ["600519"],
+            "volume": [1000],
+            "close": [10.0],
+            "open": [10.0],
+            "high": [10.0],
+            "low": [10.0],
+            "is_st": [True],
+            "is_suspended": [True],
+        }
+    )
+
+    out = apply_metadata_to_prices(
+        df,
+        {"600519": False},
+        {"600519": "饮料"},
+    )
+
+    assert bool(out.iloc[0]["is_st"])
+    assert bool(out.iloc[0]["is_suspended"])
+
+
 def test_real_loader_rehydrates_cache(tmp_path):
     from unittest.mock import patch
 

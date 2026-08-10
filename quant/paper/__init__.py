@@ -1,4 +1,11 @@
-from .portfolio import PortfolioState, apply_daily_rebalance, load_state, save_state
+from .portfolio import (
+    PortfolioState,
+    RebalanceExecutionResult,
+    apply_daily_rebalance,
+    apply_daily_rebalance_detailed,
+    load_state,
+    save_state,
+)
 from .replay import (
     HoldReviewReplayResult,
     PaperReplayResult,
@@ -8,7 +15,9 @@ from .replay import (
 
 __all__ = [
     "PortfolioState",
+    "RebalanceExecutionResult",
     "apply_daily_rebalance",
+    "apply_daily_rebalance_detailed",
     "load_state",
     "HoldReviewReplayResult",
     "PaperReplayResult",

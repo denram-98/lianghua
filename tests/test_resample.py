@@ -41,6 +41,7 @@ def test_aggregate_intraday_to_daily_ohlcv():
             "is_suspended": [False, False, False],
             "industry": ["FOOD", "FOOD", "FOOD"],
             "price_source": ["baostock", "baostock", "akshare"],
+            "status_source": ["baostock", "baostock", "akshare"],
             "fallback_sources": ["", "akshare", ""],
         }
     )
@@ -54,4 +55,5 @@ def test_aggregate_intraday_to_daily_ohlcv():
     assert row["volume"] == 600.0
     assert row["amount"] == 6000.0
     assert row["price_source"] == "baostock,akshare"
+    assert row["status_source"] == "baostock,akshare"
     assert row["fallback_sources"] == "akshare"

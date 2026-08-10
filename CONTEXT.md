@@ -80,3 +80,12 @@ Decay Baseline 是与确切研究对象身份绑定的冻结参照。因子身�
 Decay Monitor 是比较冻结基线与其后成熟、非重叠观察窗口的只读可信 Module。因子使用逐日截面 Rank IC，并在窗口之间隔离 `forward_days` 个标签期；策略使用实际仿真日收益。观察只能从固定 OOS 结束后开始，覆盖率不足不得内连接缩样本，未成熟尾窗不得参与分类。
 
 状态分为 `healthy`、`watch`、`decayed_candidate`、`insufficient_data` 和 `invalid`。只有连续多个成熟窗口同时命中冻结衰减门槛时才成为 `decayed_candidate`；它只是 shadow 人工复核信号，`auto_retire=false` 且 `auto_modify_strategy=false`。证据身份不匹配、基线无法与 Alpha Bench 精确对账或覆盖契约无效时必须 fail-closed；衰减候选本身不得自动删除 Alpha Zoo 定义、改变 Strategy Specification、正式权重或风险限制。
+## Portfolio Drift Review（三层组合偏差审查）
+
+一次已执行调仓事件的只读策略忠实度证据。三层组合必须使用不同且权威的口径：理论目标是信号日经过股票可交易筛选和正式风险约束后的 Target Weights；可成交目标是执行状态机在 T+1 开盘根据实际旧仓、开盘可信度、停牌/限制、涨跌停、受阻退出与容量暂缓形成的成本前 planned weights；实际仿真组合是成交、成本及日内价格漂移后的收盘权重。
+
+当前项目没有独立保存风险约束前的 raw ideal portfolio，因此不得把风险批准后的 Target Weights 冒充 pre-risk 原始组合。当前成交量参与率限制尚未执行，因此“可成交目标”也不得声称包含市场容量约束。
+
+Portfolio Drift Review 以所有股票的并集和显式 `__CASH__` 行对齐三层组合，不允许内连接缩小股票或日期。它分别归因风险预算被执行归一化覆盖、受阻成交、受阻退出冻结、容量暂缓、可成交资金重分配、成本现金拖累和开盘到收盘价格漂移；无法解释的残差、日期映射矛盾、重复键、账本不一致或实际新增未知持仓必须为 `invalid`。
+
+状态为 `aligned`、`material_drift`、`insufficient_data` 或 `invalid`。状态化 hold-review 与 full paper replay 必须使用执行状态机直接产生的同源快照；旧向量回测没有逐码可成交计划，只能为 `insufficient_data`，不得反推或伪造完整归因。`material_drift` 和 `invalid` 在产物登记后 fail-closed，但审查结果只形成证据，`auto_modify_strategy=false` 且 `auto_modify_execution=false`，不得自动修正 Target Weights、Strategy Specification、风险限制或成交逻辑。

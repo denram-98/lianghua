@@ -241,7 +241,7 @@ def test_validity_adapter_detects_static_membership_and_financial_pit(
     manifest.write_text(
         json.dumps(
             {
-                "schema_version": 1,
+                "schema_version": 2,
                 "expected_codes": ["000001"],
                 "requested_start": "2024-01-01",
                 "requested_end": "2024-12-31",

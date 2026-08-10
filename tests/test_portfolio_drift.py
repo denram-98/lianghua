@@ -346,6 +346,40 @@ def test_blocked_snapshot_requires_reason_and_zero_fill() -> None:
     assert "blocked_reason_missing:2024-01-03:A" in result.validity_issues
 
 
+def test_full_paper_tail_signal_without_execution_is_not_false_invalid() -> None:
+    prices = _prices()
+    targets = pd.DataFrame(
+        {
+            "date": [pd.Timestamp("2024-01-02"), pd.Timestamp("2024-01-05")],
+            "code": ["A", "A"],
+            "weight": [0.10, 0.10],
+        }
+    )
+    replay = replay_paper_portfolio(
+        prices,
+        targets,
+        CostModel(),
+        initial_cash=1.0,
+    )
+    result = analyze_portfolio_drift(
+        StatefulPortfolioDriftEvidence(
+            target_weights=targets,
+            execution_snapshots=replay.execution_snapshots,
+            actual_close_weights=replay.weights,
+            ledger=replay.ledger,
+            trades=replay.trades,
+            adapter_name="full_paper_replay",
+        ),
+        policy=_policy(),
+        run_id="drift-run-001",
+    )
+
+    assert result.overall_state == "complete"
+    assert not any(
+        issue.startswith("target_missing_execution_snapshot:2024-01-05")
+        for issue in result.validity_issues
+    )
+
 def test_inputs_are_not_mutated() -> None:
     evidence = _stateful()
     originals = [

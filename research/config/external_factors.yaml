@@ -1,0 +1,351 @@
+schema_version: 4
+sources:
+  vibe_trading:
+    repository: https://github.com/HKUDS/Vibe-Trading
+    commit: c3b33d33836f02b8a1cadade992204b2236b15b4
+    license: MIT
+    license_path: LICENSE
+    license_blob_sha: 08701c0ee954c73edbc0d64178641cadd7faf58a
+    notice_path: notices/vibe_trading_academic.md
+    notice_sha256: 6c8fb384ff3eadcb3318f61f4f6f0a635c7532c7d337d82b623d6ce592cad951
+    observed_at: '2026-07-29'
+  microsoft_qlib:
+    repository: https://github.com/microsoft/qlib
+    commit: d5379c520f66a39953bad76234a7019a72796fd0
+    license: MIT
+    license_path: LICENSE
+    license_blob_sha: 9e841e7a26e4eb057b24511e7b92d42b257a80e5
+    notice_path: notices/microsoft_qlib.md
+    notice_sha256: 52c7eb7cdc1bba8109dde3142c86374c5e301d53916319b52057356e3e8ffb8b
+    observed_at: '2026-08-09'
+factors:
+- factor_id: external_academic_bab
+  version: 1.0.0
+  output_column: candidate_bab
+  display_name: BAB等权市场低贝塔代理
+  description: 仅用当日PIT成分股构造等权市场收益；过去252日贝塔越低，因子得分越高。
+  family: low_beta
+  direction: higher_is_better
+  source_id: vibe_trading
+  upstream_id: academic_bab
+  upstream_path: agent/src/factors/zoo/academic/bab.py
+  upstream_blob_sha: 38b5f3eec1d7d6de04f121ac1d26cf3fb93da248
+  formula_reference: Vibe-Trading price-only BAB proxy inspired by Frazzini and Pedersen
+    (2014)
+  secondary_attributions: []
+  required_columns:
+  - close
+  - candidate_pit_member
+  data_dependencies:
+  - daily_price
+  - pit_universe_membership
+  parameters:
+    window: 252
+  adapter: academic_bab
+  proposed_adapter: null
+  proposed_version: null
+  requires_pit: true
+  cross_sectional_context: same_day_pit_membership
+  review_blockers: []
+  lifecycle_status: admission_evaluated
+  hypothesis_mode: retrospective
+  allowed_in_strategy: false
+- factor_id: external_academic_high52w
+  version: 1.1.0
+  output_column: candidate_high52w
+  display_name: 52周高点动量
+  description: 当前价格越接近过去252个交易日最高收盘价，且在同日PIT成分股内排名越高，得分越高。
+  family: momentum
+  direction: higher_is_better
+  source_id: vibe_trading
+  upstream_id: academic_high52w
+  upstream_path: agent/src/factors/zoo/academic/high52w.py
+  upstream_blob_sha: 043a4024a16785e2f8b545125d4adba05da9f5ce
+  formula_reference: George and Hwang (2004), The 52-Week High and Momentum Investing
+  secondary_attributions: []
+  required_columns:
+  - close
+  - candidate_pit_member
+  data_dependencies:
+  - daily_price
+  - pit_universe_membership
+  parameters:
+    window: 252
+  adapter: academic_high52w
+  proposed_adapter: null
+  proposed_version: null
+  requires_pit: true
+  cross_sectional_context: same_day_pit_membership
+  review_blockers: []
+  lifecycle_status: admission_evaluated
+  hypothesis_mode: retrospective
+  allowed_in_strategy: false
+- factor_id: external_academic_illiq
+  version: 1.1.0
+  output_column: candidate_illiq
+  display_name: Amihud非流动性代理
+  description: 按上游用复权收盘价乘成交量构造代理成交额；过去21日单位代理成交额的绝对收益冲击越大，且在同日PIT成分股内排名越高，得分越高。
+  family: liquidity
+  direction: higher_is_better
+  source_id: vibe_trading
+  upstream_id: academic_illiq
+  upstream_path: agent/src/factors/zoo/academic/illiq.py
+  upstream_blob_sha: 46463e868e6155c7bf0abbba21112f6143dae8be
+  formula_reference: Vibe-Trading close-times-volume proxy inspired by Amihud (2002),
+    Illiquidity and stock returns
+  secondary_attributions: []
+  required_columns:
+  - close
+  - volume
+  - candidate_pit_member
+  data_dependencies:
+  - daily_price
+  - daily_volume
+  - pit_universe_membership
+  parameters:
+    window: 21
+  adapter: academic_illiq
+  proposed_adapter: null
+  proposed_version: null
+  requires_pit: true
+  cross_sectional_context: same_day_pit_membership
+  review_blockers: []
+  lifecycle_status: admission_evaluated
+  hypothesis_mode: retrospective
+  allowed_in_strategy: false
+- factor_id: external_academic_strev
+  version: 1.1.0
+  output_column: candidate_strev
+  display_name: 21日短期反转
+  description: 过去21日收益越低，且在同日PIT成分股内排名越高，因子得分越高。
+  family: reversal
+  direction: higher_is_better
+  source_id: vibe_trading
+  upstream_id: academic_strev
+  upstream_path: agent/src/factors/zoo/academic/strev.py
+  upstream_blob_sha: 1ed6cccde84de612a608a7cce548d36f2cdca4c0
+  formula_reference: Jegadeesh (1990), Evidence of predictable behavior of security
+    returns
+  secondary_attributions: []
+  required_columns:
+  - close
+  - candidate_pit_member
+  data_dependencies:
+  - daily_price
+  - pit_universe_membership
+  parameters:
+    window: 21
+  adapter: academic_strev
+  proposed_adapter: null
+  proposed_version: null
+  requires_pit: true
+  cross_sectional_context: same_day_pit_membership
+  review_blockers: []
+  lifecycle_status: admission_evaluated
+  hypothesis_mode: retrospective
+  allowed_in_strategy: false
+- factor_id: external_academic_retskew
+  version: 1.1.0
+  output_column: candidate_retskew
+  display_name: 60日收益负偏度
+  description: 过去60个交易日日收益样本偏度越低，且在同日PIT成分股内排名越高，因子得分越高。
+  family: tail_risk
+  direction: higher_is_better
+  source_id: vibe_trading
+  upstream_id: academic_retskew
+  upstream_path: agent/src/factors/zoo/academic/retskew.py
+  upstream_blob_sha: cb8a25b477a8ab2ed4efc40870df61e28aba532f
+  formula_reference: Vibe-Trading academic_retskew fixed negative trailing sample-skewness
+    expression
+  secondary_attributions: []
+  required_columns:
+  - close
+  - candidate_pit_member
+  data_dependencies:
+  - daily_price
+  - pit_universe_membership
+  parameters:
+    window: 60
+  adapter: academic_retskew
+  proposed_adapter: null
+  proposed_version: null
+  requires_pit: true
+  cross_sectional_context: same_day_pit_membership
+  review_blockers: []
+  lifecycle_status: admission_evaluated
+  hypothesis_mode: retrospective
+  allowed_in_strategy: false
+- factor_id: external_vibe_inverse_volume_growth
+  version: 1.0.0
+  output_column: candidate_inverse_volume_growth
+  display_name: 60日成交量增长反转代理
+  description: 60日平均成交量的对数值相较60个交易日前下降越多，且在同日PIT成分股内排名越高，得分越高；它不是经典CMA投资因子。
+  family: volume_activity
+  direction: higher_is_better
+  source_id: vibe_trading
+  upstream_id: academic_cma
+  upstream_path: agent/src/factors/zoo/academic/cma.py
+  upstream_blob_sha: 010352b22c478a6e5d1ecf24fddb31ea08b9e78f
+  formula_reference: Vibe-Trading inverse 60-session log average-volume growth proxy;
+    explicitly not canonical Fama-French CMA
+  secondary_attributions: []
+  required_columns:
+  - volume
+  - candidate_pit_member
+  data_dependencies:
+  - daily_volume
+  - pit_universe_membership
+  parameters:
+    mean_window: 60
+    change_lag: 60
+  adapter: vibe_inverse_volume_growth
+  proposed_adapter: null
+  proposed_version: null
+  requires_pit: true
+  cross_sectional_context: same_day_pit_membership
+  review_blockers: []
+  lifecycle_status: admission_evaluated
+  hypothesis_mode: retrospective
+  allowed_in_strategy: false
+- factor_id: external_vibe_corr_rewire_stability
+  version: 1.0.0
+  output_column: candidate_corr_rewire_stability
+  display_name: 相关结构稳定性候选
+  description: 比较过去20日与其之前120日的收益相关矩阵；与其他当日PIT成员关系变化较小的股票得分更高。使用按成分区间更新的精确滚动充分统计，并对少量缺失窗口回退到固定上游算法。
+  family: correlation_structure
+  direction: higher_is_better
+  source_id: vibe_trading
+  upstream_id: academic_corr_rewire
+  upstream_path: agent/src/factors/zoo/academic/corr_rewire.py
+  upstream_blob_sha: 1bd411676e6192db7a9521db43d00bc68a8d1a4b
+  formula_reference: Vibe-Trading causal correlation-rewiring stability proxy; structural-risk
+    lens rather than validated return predictor
+  secondary_attributions:
+  - name: corrcalc-graphs-pipeline
+    repository: https://github.com/tarvyn-analytics/corrcalc-graphs-pipeline
+    commit: 29e804ad713bb77b9ac934528ec061035b83b2e9
+    path: README.md
+    blob_sha: 476e4ee306907303f3711c1c43bd54a32d6cc2f8
+    license: Apache-2.0
+    license_path: LICENSE
+    license_blob_sha: 261eeb9e9f8b2b4b0d119366dda99c6fd7d35c64
+  required_columns:
+  - close
+  - candidate_pit_member
+  data_dependencies:
+  - daily_price
+  - pit_universe_membership
+  parameters:
+    event_window: 20
+    calm_window: 120
+    min_coverage: 0.9
+    min_peers: 2
+  adapter: academic_corr_rewire
+  proposed_adapter: null
+  proposed_version: null
+  requires_pit: true
+  cross_sectional_context: same_day_pit_membership
+  review_blockers: []
+  lifecycle_status: admission_evaluated
+  hypothesis_mode: retrospective
+  allowed_in_strategy: false
+- factor_id: external_vibe_long_term_reversal
+  version: 1.0.0
+  output_column: candidate_long_term_reversal
+  display_name: 252日长期反转代理
+  description: 过去252日价格收益越低，且在同日PIT成分股内排名越高，得分越高；它是纯价格长期反转代理，不是账面市值比HML价值因子。
+  family: reversal
+  direction: higher_is_better
+  source_id: vibe_trading
+  upstream_id: academic_hml
+  upstream_path: agent/src/factors/zoo/academic/hml.py
+  upstream_blob_sha: 44c5637269149128003f80c618056a23d324c8f0
+  formula_reference: Vibe-Trading negative 252-session price return proxy; explicitly
+    not canonical Fama-French HML
+  secondary_attributions: []
+  required_columns:
+  - close
+  - candidate_pit_member
+  data_dependencies:
+  - daily_price
+  - pit_universe_membership
+  parameters:
+    window: 252
+  adapter: vibe_long_term_reversal
+  proposed_adapter: null
+  proposed_version: null
+  requires_pit: true
+  cross_sectional_context: same_day_pit_membership
+  review_blockers: []
+  lifecycle_status: admission_evaluated
+  hypothesis_mode: retrospective
+  allowed_in_strategy: false
+- factor_id: external_microsoft_qlib_kmid2
+  version: 1.0.0
+  output_column: candidate_microsoft_qlib_kmid2
+  display_name: K线实体相对振幅
+  description: Qlib KMID2 原始比率衡量收盘相对开盘的实体方向及其占当日振幅比例；本地结果在同日PIT成分股内做样本标准化。
+  family: price_shape
+  direction: higher_is_better
+  source_id: microsoft_qlib
+  upstream_id: KMID2
+  upstream_path: qlib/contrib/data/loader.py
+  upstream_blob_sha: 4d11f3a34cc1d12728723956c8e9324556eee8e3
+  formula_reference: (close-open)/(high-low+1e-12)
+  secondary_attributions: []
+  required_columns:
+  - open
+  - high
+  - low
+  - close
+  - candidate_pit_member
+  data_dependencies:
+  - daily_open
+  - daily_high
+  - daily_low
+  - daily_close
+  - pit_universe_membership
+  parameters: {}
+  adapter: qlib_kmid2
+  proposed_adapter: null
+  proposed_version: null
+  requires_pit: true
+  cross_sectional_context: same_day_pit_membership
+  review_blockers: []
+  lifecycle_status: admission_evaluated
+  hypothesis_mode: retrospective
+  allowed_in_strategy: false
+- factor_id: external_microsoft_qlib_rsv20
+  version: 1.0.0
+  output_column: candidate_microsoft_qlib_rsv20
+  display_name: 20日高低区间价格位置
+  description: 收盘价越接近过去20个交易日（含当日）的最高价，且在同日PIT成分股内排名越高，动量得分越高。
+  family: momentum
+  direction: higher_is_better
+  source_id: microsoft_qlib
+  upstream_id: RSV20
+  upstream_path: qlib/contrib/data/loader.py
+  upstream_blob_sha: 4d11f3a34cc1d12728723956c8e9324556eee8e3
+  formula_reference: (close-Min(low,20))/(Max(high,20)-Min(low,20)+1e-12)
+  secondary_attributions: []
+  required_columns:
+  - high
+  - low
+  - close
+  - candidate_pit_member
+  data_dependencies:
+  - daily_high
+  - daily_low
+  - daily_close
+  - pit_universe_membership
+  parameters:
+    window: 20
+  adapter: qlib_rsv20
+  proposed_adapter: null
+  proposed_version: null
+  requires_pit: true
+  cross_sectional_context: same_day_pit_membership
+  review_blockers: []
+  lifecycle_status: admission_evaluated
+  hypothesis_mode: retrospective
+  allowed_in_strategy: false

@@ -19,8 +19,8 @@
 ```text
 research/
 ├── config/
-│   ├── data.yaml                  # BaoStock 5 分钟历史拉取
-│   ├── experiment.yaml            # 日线研究：5 分钟聚合日线
+│   ├── data.yaml                  # BaoStock 日线 PIT 历史拉取
+│   ├── experiment.yaml            # 可信日线研究配置
 │   ├── experiment_intraday.yaml   # 独立日内策略
 │   ├── costs.yaml
 │   ├── risk_limits.yaml
@@ -48,9 +48,45 @@ python research/start.py --pipeline
 
 研究 pipeline 依次执行 `fetch → research → backtest → paper`，任一步失败就停止。日内回测是独立分支，不包含在 pipeline 中。
 
+## 最短使用路径
+
+先确认本地环境与菜单正常：
+
+```powershell
+python -m pytest -q
+python research/start.py --list
+```
+
+再准备研究行情、coverage 清单和共享财务快照：
+
+```powershell
+python research/start.py --run fetch -- --force
+python start.py --run fetch
+python start.py --run enrich_financials -- --force
+```
+
+首次正式运行建议拆开执行：
+
+```powershell
+python research/start.py --run research
+python research/start.py --run backtest
+python research/start.py --run paper
+```
+
+证据准备完整后可使用 `python research/start.py --pipeline`。正式入口全部 fail-closed；失败时按以下顺序检查：
+
+1. `research/reports/data_quality/latest_coverage.json`：股票、交易日、来源和停牌解释是否完整；
+2. 对应报告目录的 `latest_run_card.json`：运行状态、异常类型、数据/配置/Git 指纹；
+3. 同目录 `run_cards/<run_id>/artifacts/`：Alpha Bench、暴露、调仓、风险、衰减和组合偏差明细。
+
+当前 coverage 要求逐交易日的历史成分矩阵、证据收据和行情缓存哈希绑定。行业元数据仍为 `legacy`，所以正式策略的行业暴露与风险审计仍会按设计失败；不要关闭门禁、删除缺失标的或放宽风险限制来绕过。
+
 ## 1. 构建历史缓存
 
 ```powershell
+# 先构建逐日历史成分证据（支持断点续跑）
+python start.py --run fetch_membership
+
 python research/scripts/fetch_historical.py
 
 # 调试时只处理少量标的
@@ -60,13 +96,22 @@ python research/scripts/fetch_historical.py --max-stocks 5
 python research/scripts/fetch_historical.py --force
 ```
 
-配置位于 `research/config/data.yaml`，默认使用 BaoStock 5 分钟 bar，产出：
+配置位于 `research/config/data.yaml`，正式因子研究默认使用 BaoStock 日线 bar。
+其中 `start/end` 是一次研究样本的冻结边界，`end` 必须与 PIT 成分证据的
+最后交易日一致。需要把研究更新到更晚日期时，先重新运行
+`fetch_membership` 生成并核对新收据，再更新 `end` 和行情缓存；不要把
+`end` 留空后让同一配置随日期自动变化。
+
+产出：
 
 ```text
-data/prices_baostock/prices.parquet
+data/prices_baostock/csi500_membership.parquet
+data/prices_baostock/csi500_membership.receipt.json
+data/prices_baostock/prices_pit.parquet
+data/prices_baostock/prices_pit.coverage.json
 ```
 
-加载器会在抓取开始前原子写入 `prices.coverage.json`。该清单保存本次请求的权威股票池、起止日期、bar 频率和候选来源；即使某只股票抓取失败，它仍留在清单中，不能通过静默缩小股票池绕过检查。多源抓取会补齐缺失字段和交易日，并在每行保留 `price_source` 与 `fallback_sources`。
+成分脚本按交易日查询并定期写入 checkpoint，只有请求区间全部完成后才生成哈希收据，不会在两个查询日之间推断成员。行情加载器在抓取前原子写入 `requested` 清单；全部完成后才把实际 Parquet、成分面板和收据的 SHA-256、行数、日期与来源绑定为 `complete`。coverage manifest 当前为 schema v2；旧版缺少状态来源和实际 Parquet 内容核验，会被拒绝而不是自动升级。即使某只股票抓取失败，它仍留在权威集合中，不能通过静默缩小股票池绕过检查。每行保留价格来源 `price_source`、状态来源 `status_source` 与 `fallback_sources`；正式缓存要求价格和 ST/停牌状态两条血缘都达到 100%。
 
 ## 数据完整性门禁
 
@@ -76,7 +121,7 @@ data/prices_baostock/prices.parquet
 - 股票首次出现后的内部或尾部交易日缺口；
 - 已进入样本的股票在某交易日全部缺失；
 - 全局、最差截面和最差单股覆盖率；
-- `price_source` 来源血缘是否为 100%；
+- `price_source` 行情来源与 `status_source` ST/停牌来源血缘是否均为 100%；
 - 停牌是否由显式 `is_suspended=true` 行解释。
 
 失败时不会开始研究或回测，机器可读报告仍会写入：
@@ -85,9 +130,10 @@ data/prices_baostock/prices.parquet
 research/reports/data_quality/latest_coverage.json
 ```
 
-旧缓存没有权威清单或来源列，会按设计失败。使用以下命令重建缓存与清单后再运行研究：
+旧缓存没有权威清单或来源列，会按设计失败。它只供候选 Adapter 的本地工程校验使用，不构成统计证据。使用以下命令构建新的独立缓存与清单后再运行正式研究：
 
 ```powershell
+python start.py --run fetch_membership
 python research/scripts/fetch_historical.py --force
 ```
 
@@ -152,9 +198,89 @@ alpha_bench_random_controls.csv
 alpha_bench_report.json
 ```
 
-任一正式因子不是 `admitted`，`research` 运行都会以 `AlphaBenchAdmissionError` 失败。当前覆盖清单使用 `membership_mode=static_snapshot`，因此即使统计门槛通过也会按设计标记为 `invalid`；只有补齐 PIT 历史成分证据后才可能正式准入。旧的全样本 IC 和分组文件仅作描述，不构成准入证据。
+任一正式因子不是 `admitted`，`research` 运行都会以 `AlphaBenchAdmissionError` 失败。只有 coverage 清单成功绑定逐日 PIT 历史成分证据与实际行情缓存后，统计结果才可能正式准入。旧缓存上的全样本 IC、分组结果、本地候选校验和预筛仅作工程或描述性证据。
 
 本阶段验收标准：固定 OOS 外数据不能改变结果；相同种子随机对照完全复现；强合成因子可准入、噪声因子被拒绝、缺列因子证据不足；Walk-Forward 不稳定会阻止准入；静态股票池或财务 PIT 越界强制 `invalid`；全部 Bench 产物先登记到 Run Card，再触发 fail-closed 门禁。
+
+## 外部候选因子流程
+
+Vibe-Trading 等外部来源使用独立目录和 Candidate Zoo，不会进入正式
+Strategy Specification。推荐顺序：
+
+```powershell
+python start.py --run candidate_source_review -- --source-id SOURCE --checkout E:\path\to\repo --license-name MIT --notice-file NOTICE.md
+python start.py --run candidate_factor_review -- --source-proposal SOURCE.proposal.yaml --checkout E:\path\to\repo --specification FACTORS.yaml
+python start.py --run candidate_source -- --proposal SOURCE.yaml --checkout E:\path\to\repo --notice-file NOTICE.md
+python start.py --run candidate_factor_review_finalize -- --prepared-proposal FACTORS.proposal.yaml --preparation-report FACTORS.review.json --reviewed-proposal FACTORS.approved.yaml --checkout E:\path\to\repo
+python start.py --run candidate_discover -- --checkout E:\path\to\Vibe-Trading
+python start.py --run candidate_discover -- --source-id OTHER_SOURCE --checkout E:\path\to\repo --manifest FACTOR_REVIEW.yaml
+python start.py --run candidate_import
+python start.py --run candidate_data_audit
+python start.py --run candidate_provenance_audit -- --source-checkout SOURCE_ID=E:\path\to\repo
+python start.py --run candidate_formula_verify -- --factor-ref IMPORTED_FACTOR@VERSION --fixture REVIEWED_FIXTURE.csv
+python start.py --run candidate_adapter_benchmark -- --factor-ref IMPORTED_FACTOR@VERSION
+python start.py --run candidate_activation_ready -- --factor-ref IMPORTED_FACTOR@VERSION --pending-hypotheses PENDING.yaml --formula-report FORMULA.json --performance-report PERFORMANCE.json
+python start.py --run candidate_activation_decide -- --readiness FACTOR__VERSION.readiness.json --decision approve --decided-by YOUR_NAME --rationale "..."
+python start.py --run candidate_activate
+python start.py --run candidate_validate
+python start.py --run candidate_screen
+python start.py --run candidate_bench
+python start.py --run candidate_lifecycle
+python start.py --run candidate_promote -- --factor-ref FACTOR@VERSION
+```
+
+已登记的 Vibe-Trading 不需要重复执行 `candidate_source`。只有增加新开源
+仓库时才使用它；该步骤只登记固定来源和 NOTICE，不会发现或导入因子。
+非 Vibe 来源使用人工审查清单发现：清单绑定固定 commit 和每个因子文件的
+Git blob，命令只核对并生成不可执行草案，不运行外部代码。
+`candidate_source_review` 只生成 `decision: pending` 的预审包；它不会
+替用户批准许可证，也不能代替后续 `candidate_source` 显式登记。
+`candidate_factor_review` 只把人工列出的少量公式绑定到固定文件 Git
+blob，并生成结构上不能直接用于 discovery 的 `pending` 包；它不执行
+上游代码、不登记来源、不导入因子，也不修改策略。
+来源登记后，`candidate_factor_review_finalize` 只允许人工 `review`
+字段发生变化，并重新核对准备证据、commit、checkout 和文件 blob；成功时
+只生成可供后续显式 discovery 使用的 manifest，不自动发现或导入。
+来源审计、公式夹具和适配器性能报告采用不可变证据写入；不同
+`evidence_hash` 不能覆盖旧文件。`candidate_activation_ready` 会重新验证
+三份报告的哈希，并核对适配器、参数、上游 blob、公式期望/实际输出、
+NaN/无穷语义、PIT 上下文、行数、预算与耗时，而不是只相信
+`passed: true`。readiness 还会冻结唯一 pending 假设的
+`hypothesis_id@version` 和完整定义 SHA-256；人工决定及最终激活都会再次
+核对，批准后替换假设版本或内容将被拒绝。缺少这两个字段的旧 readiness
+不能用于新批准。readiness 默认使用因子级文件名并禁止不同哈希覆盖；人工
+激活决定是一次性记录，已存在时永不覆盖。
+
+Microsoft Qlib 已按用户明确批准完成固定来源登记：commit
+`d5379c520f66a39953bad76234a7019a72796fd0`、MIT LICENSE blob
+`9e841e7a26e4eb057b24511e7b92d42b257a80e5`，以及实际公式文件
+`qlib/contrib/data/loader.py` 的 blob
+`4d11f3a34cc1d12728723956c8e9324556eee8e3`。批准范围只包含 KMID2、
+RSV20；二者已分别通过冻结公式、来源、性能、假设、readiness 和独立人工
+决定，激活为隔离的 `computable 1.0.0`。VSTD20、WVMA20 未导入。两项
+真实行情性能门禁分别为 0.416 秒和 0.739 秒，均通过 10 秒预算。十候选
+Bench Run ID 为 `20260809T065921Z-candidate_bench-cb8de9146270`，
+状态成功、准入 0 个、未准入 10 个；正式策略未修改。原 v2 四公式 pending
+包继续作为历史证据保留。
+
+最后一步只复核冻结证据并可记录明确人工决定，不会自动改权重、风险限制
+或 `config/strategy.yaml`。完整来源治理、生命周期、参数绑定和命令说明见
+[`docs/external_candidate_factors.md`](../docs/external_candidate_factors.md)。
+晋升证据和决定按因子及 Candidate Bench run ID 固定；同一 run 的人工决定
+不可覆盖，写决定前会重新验证证据哈希。
+
+Candidate Bench 计算滚动纯量价因子时先使用历史成分并集的完整过去行情，
+再按每个信号日的 PIT 成分矩阵筛选输出。这样既保留新调入股票在调入前已
+公开的历史窗口，也不会把当日指数外股票放进评测截面。
+
+Candidate Bench 的命令成功只表示数据、PIT、校验和证据冻结流程完整，
+不表示候选获得统计准入。零个或部分候选准入都是正常结果；每个候选仍以
+自己的 `admitted/rejected/insufficient_data/invalid` 状态为准。只有流程
+或证据损坏才把 Run Card 标记为失败。
+
+`candidate_lifecycle` 默认只核对最新成功 Run Card、冻结制品、候选 Zoo、
+参数哈希和策略哈希；显式追加 `--apply` 才会把参与 Bench 的候选推进到
+`admission_evaluated`。它不能生成 `promoted`，也不会修改正式策略。
 
 ## Alpha Zoo / 候选因子库
 
@@ -206,7 +332,7 @@ alpha_zoo_snapshot.json
 - 行业内因子均值暴露与未知行业覆盖率；
 - 相对于权威前瞻收益矩阵的因子对覆盖率和最少有效日期。
 
-行业元数据不是 PIT 时报告为 `invalid`。当前 `metadata.provider=legacy`，因此仍会保留描述性指标和 counterfactual 去重分类，但不能作为可信历史行业结论。没有可信 PIT 市值字段时不会使用 `close`、`volume`、当前市值或其组合充当规模代理。
+正式策略暴露审查要求 PIT 行业元数据；当前 `metadata.provider=legacy`，所以不能形成可信历史行业结论。外部纯量价 Candidate Bench 使用明确的 `industry_review_mode=disabled`：只报告候选之间的相关性、增量 IC 和重复性分类，行业产物为空，绝不读取静态行业后再换个名字宣称“已审查”。没有可信 PIT 市值字段时也不会使用 `close`、`volume`、当前市值或其组合充当规模代理。
 
 每次正式研究输出并由 Run Card 冻结：
 
@@ -228,7 +354,7 @@ factor_exposure_report.json
 python research/pipeline/run_research.py
 ```
 
-读取 `research/config/experiment.yaml`，将 5 分钟缓存聚合成日线，然后根据根 `config/strategy.yaml` 计算 IC 和分组收益。主要产出位于：
+读取 `research/config/experiment.yaml` 的独立日线 PIT 缓存，然后根据根 `config/strategy.yaml` 计算 IC 和分组收益。主要产出位于：
 
 ```text
 research/reports/research/<strategy>/
@@ -283,7 +409,8 @@ python research/pipeline/run_paper.py
 
 ```text
 research/reports/paper/journal.csv
-research/reports/paper/YYYY-MM-DD/
+research/reports/paper/YYYY-MM-DD/latest_run_card.json
+research/reports/paper/YYYY-MM-DD/run_cards/<run_id>/artifacts/
 ```
 
 它不是日常实时模拟盘，也不负责定时。同一天可以重复运行，因此 journal 行数不能直接解释为连续观察周数；建议按自然周安排并人工核对策略和数据版本。
@@ -393,3 +520,40 @@ decay_monitor.md
 流水线先写出六项产物并登记 Run Card，再对 `invalid` fail-closed。`insufficient_data` 和 `decayed_candidate` 会被明确保留给人工研究复核，但不会自动失败为策略淘汰，更不会修改 Alpha Zoo、Strategy Specification、目标权重、执行行为或风险限制。是否退役因子或策略仍需新的显式研究决策和重新通过 Alpha Bench。
 
 本阶段验收标准：固定 OOS 基线与 Alpha Bench 指标精确一致；版本、参数或策略配置变化会改变身份和报告哈希；观察只发生在 OOS 之后；因子窗口执行标签期隔离；部分尾窗不影响状态；权威日期缺失不能静默缩样本；连续两窗恶化才产生候选；输入不被修改；六项产物完全可复现并进入 Run Card；任何状态都保持 `auto_retire=false` 和 `auto_modify_strategy=false`。
+
+## Portfolio Drift Review / 理论目标—可成交目标—实际组合偏差
+
+`quant.research.portfolio_drift` 是三层组合策略忠实度的只读 Deep Module。它的单一 Interface 接受不同执行证据 Adapter，将事件统一为 `signal_date + execute_date + code`，加入显式现金行后计算逐码 signed drift、半 L1 tracking distance、最大单票偏差和结构化归因。
+
+三层口径严格限定为：
+
+- 理论目标：组合构建输出的风险批准 Target Weights。它已经包含信号日可交易筛选与 `apply_limits`，不是风险约束前的 raw ideal portfolio；
+- 可成交目标：`apply_daily_rebalance_detailed` 在执行日开盘直接冻结的 `planned_w`，包含实际旧仓、可信开盘价、停牌/ST、涨跌停、受阻退出、容量暂缓及剩余预算重分配；
+- 实际组合：同一状态机在成交、成本及当日价格漂移后形成的收盘权重，并与 ledger 的现金、持仓市值、NAV 和持仓数对账。
+
+真实 Adapter 有两个：`stateful_hold_review` 使用有状态持仓审查重放；`full_paper_replay` 使用全历史现金/股数状态机。二者都从执行 Module 的同一 Seam 获取只读快照，不在研究层复制或反推成交算法。旧 `vector_backtest` 没有逐股票执行计划，只能返回 `insufficient_data`，不能用汇总 turnover/blocked count 冒充完整归因。
+
+冻结门槛位于 `research/config/experiment.yaml` 的 `research.portfolio_drift`。每次正式回测或全历史仿真生成并由 Run Card 冻结：
+
+```text
+portfolio_drift_positions.csv
+portfolio_drift_events.csv
+portfolio_drift_attribution.csv
+portfolio_drift_report.json
+portfolio_drift.md
+```
+
+主要归因码包括：
+
+- `RISK_BUDGET_OVERRIDE`：执行层把风险批准目标总权重重新归一化，覆盖原现金预算；
+- `BLOCKED_LIMIT_UP`、`BLOCKED_LIMIT_DOWN`、`BLOCKED_SUSPENDED_OR_RESTRICTED`、`BLOCKED_DATA_ERROR`、`BLOCKED_SOURCE_CONFLICT`；
+- `DEFERRED_CAPACITY`：受阻退出占用目标持仓名额，新进入标的被暂缓；
+- `EXECUTABLE_REDISTRIBUTION`：可成交部分按剩余资金重新分配；
+- `COST_CASH_DRAG`；
+- `OPEN_TO_CLOSE_PRICE_DRIFT`。
+
+所有层按股票并集和 `__CASH__` 对齐。目标、执行快照、成交、实际权重或 ledger 缺失/重复/矛盾，受阻成交无原因或产生 fill，实际正权重没有执行快照，以及 gross、现金或持仓数无法对账，均为 `invalid`。超过冻结 L1 或单票门槛为 `material_drift`。两者都先写产物并登记 Run Card，再 fail-closed；审查不会自动修改策略、风险限制、目标或执行。
+
+当前状态机中存在一个应由本 Module 忠实揭示、但本阶段不顺手修复的行为：风险批准目标总权重小于 100% 时，执行层会重新归一到近满仓。例如单票目标 10% 可变成接近 100% 的可成交目标；它会被归因为 `RISK_BUDGET_OVERRIDE` 并触发偏差门禁。后续是否修改执行语义必须作为独立、明确授权的能力处理。
+
+本阶段验收标准：状态化两种 replay 直接暴露同源执行快照且不改变旧成交结果；T 信号严格映射 T+1 执行；最后一个无后续交易日的信号不误报；股票并集和现金不被内连接删除；风险预算归一化、受阻、暂缓、成本和价格漂移分层归因；向量回测明确降级；输入不被修改；五项产物及哈希可复现并进入 Run Card；Strategy Specification、正式风险限制和成交决策保持不变。
